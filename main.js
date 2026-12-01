@@ -70,7 +70,7 @@ function scheduleNativeCodeLifecycle(reason){
 }
 
 // Focus recovery is event-driven; avoid repeatedly stealing keyboard focus from VS Code.
-function restoreNativeWebView(){if(win&&!win.isDestroyed()&&mainViewport&&!isCodeTab(store?.get(activeId))){const view=live.get(activeId);if(view&&!modalVisible){mainViewport.addChildView(view);bounds();}}}
+function restoreNativeWebView(){if(!clientZoneVisible&&win&&!win.isDestroyed()&&mainViewport&&!isCodeTab(store?.get(activeId))){const view=live.get(activeId);if(view&&!modalVisible){mainViewport.addChildView(view);bounds();}}}
 function stopNativeCode(tabId){
  const entry=nativeCodeHosts.get(tabId);if(!entry)return;
  // QUIT restores the real VS Code window to the desktop, preserving unsaved files.
@@ -830,7 +830,7 @@ function showClientZone(){
   clientZoneView=new WebContentsView({webPreferences:{nodeIntegration:false,contextIsolation:true,sandbox:true,preload:path.join(__dirname,'client-zone-preload.js')}});
   clientZoneView.webContents.loadFile(path.join(__dirname,'client-zone.html')).catch(err=>console.error('[Client Zone] load failed:',err));
  }
- mainViewport.addChildView(clientZoneView);
+ if(!modalVisible)mainViewport.addChildView(clientZoneView);
  clientZoneVisible=true;bounds();emit();
 }
 function sleepClientWorkspace(workspace){
@@ -1963,6 +1963,11 @@ if(hasSingleInstanceLock)app.whenReady().then(()=>{
   else if(action==='notifications-drawer'){notificationsOpen=!!arg;bounds();return true;}
   else if(action==='modal'){
    modalVisible=!!arg;
+   if(clientZoneVisible&&clientZoneView){
+    if(modalVisible){mainViewport.removeChildView(clientZoneView);win.webContents.focus();}
+    else {mainViewport.addChildView(clientZoneView);bounds();clientZoneView.webContents.focus();}
+    return true;
+   }
    if(isCodeTab(store.get(activeId))){if(modalVisible){hideNativeCode();win.webContents.focus();}else showNativeCode();return true;}
    const view=live.get(activeId);
    if(view){
