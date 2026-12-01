@@ -261,7 +261,7 @@ async function refresh(){
  finally{refreshing=false;if(refreshPending){refreshPending=false;refresh();}}
 }
 function render(p){
- if(activeWorkspace!=='client-work-area'&&p.active&&p.activeId&&p.activePanelMode){const desired=p.activePanelMode==='wide';if(sidebarOpen!==desired){sidebarOpen=desired;updateSidebar(false);}}
+ if(!frameCompact&&!sidebarWasAnimating&&activeWorkspace!=='client-work-area'&&p.active&&p.activeId&&p.activePanelMode){const desired=p.activePanelMode==='wide';if(sidebarOpen!==desired){sidebarOpen=desired;updateSidebar(false);}}
  const workspace=workspaces.find(w=>w.id===activeWorkspace)||{id:activeWorkspace,name:clientWorkspaceNames.get(activeWorkspace)||'Client Workspace',emoji:'▦'};
  $('current-workspace').textContent=workspace.emoji+'  '+workspace.name;
  document.body.classList.toggle('client-zone-hub',activeWorkspace==='client-work-area');
@@ -632,7 +632,12 @@ $('notion-rail').onclick=async()=>{
 };
 for(const id of ['back','forward','reload'])$(id).onclick=()=>action(id);
 for(const id of ['external','settings-rail'])$(id).onclick=()=>action('open-external');
-const toggleSidebar=()=>{sidebarOpen=!sidebarOpen;updateSidebar();};
+const toggleSidebar=()=>{
+ // Focus mode hides the sidebar independently of its saved open preference.
+ // An explicit sidebar click must exit focus mode before opening the panel.
+ if(frameCompact){setCompactFrame(false);sidebarOpen=true;updateSidebar();return;}
+ sidebarOpen=!sidebarOpen;updateSidebar();
+};
 $('toggle-sidebar').onclick=toggleSidebar;
 $('collapse-sidebar').onclick=toggleSidebar;
 $('add-workspace').onclick=()=>openWorkspaceEditor(null);
@@ -1434,7 +1439,7 @@ window.hexora.onSidebarFrame((width,transitioning=false,target=null)=>{
  sidebarWasAnimating=transitioning;
  root.style.setProperty('--hexora-panel-width',(value-58)+'px');
  root.style.setProperty('--hexora-content-left',value+'px');
- if(!sidebarDrag)sidebarOpen=value>65;
+ if(!sidebarDrag&&!transitioning)sidebarOpen=value>65;
  if(!transitioning){
   body.classList.remove('sidebar-auto-transition','sidebar-transition-icons');
   if(!sidebarFastDrag)applySidebarBreakpoint(value);
