@@ -1,10 +1,9 @@
 $ErrorActionPreference='Stop'
 Add-Type -AssemblyName System.Drawing
 $root=Split-Path -Parent $PSScriptRoot
-$source=Get-Content (Join-Path $root 'hexora-logo.js') -Raw
-$match=[regex]::Match($source,"const PNG_BASE64='([^']+)'")
-if (!$match.Success) { throw 'Hexora logo missing' }
-$bytes=[Convert]::FromBase64String($match.Groups[1].Value)
+$source=Join-Path $root 'assets/hexora-stable.png'
+if (!(Test-Path -LiteralPath $source)) { throw 'Stable icon PNG missing' }
+$bytes=[IO.File]::ReadAllBytes($source)
 $ms=[IO.MemoryStream]::new($bytes)
 $original=[Drawing.Bitmap]::new($ms)
 try {
