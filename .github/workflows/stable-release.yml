@@ -50,10 +50,10 @@ jobs:
       - name: Generate full-size Stable Windows icon
         shell: pwsh
         run: ./scripts/generate-stable-icon.ps1
-      - name: Publish NSIS installer and update metadata
+      - name: Build NSIS installer and update metadata
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        run: npx --yes electron-builder@26.18.0 --win nsis --x64 --publish always
+        run: npx --yes electron-builder@26.18.0 --win nsis --x64 --publish never
       - name: Ensure stable update assets are published
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
@@ -64,7 +64,13 @@ jobs:
           $setup = "dist/Hexora-Setup-${version}-x64.exe"
           $metadata = "dist/latest.yml"
           if (!(Test-Path $setup) -or !(Test-Path $metadata)) { throw "Missing NSIS setup or latest.yml after build" }
-          gh release upload $tag $setup $metadata --clobber
+          gh release view $tag *> $null
+          if ($LASTEXITCODE -ne 0) { gh release create $tag --verify-tag --title $tag --generate-notes; if ($LASTEXITCODE -ne 0) { throw 'Release creation failed' } }
+          $blockmap = "$setup.blockmap"
+          $files = @($setup, $metadata)
+          if (Test-Path $blockmap) { $files += $blockmap }
+          gh release upload $tag @files --clobber
+          if ($LASTEXITCODE -ne 0) { throw 'Release asset upload failed' }
           $assets = gh release view $tag --json assets --jq '.assets[].name'
           foreach ($name in @("Hexora-Setup-${version}-x64.exe", "latest.yml")) {
             if ($assets -notcontains $name) { throw "Release is missing $name" }
