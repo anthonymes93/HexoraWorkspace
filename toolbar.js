@@ -261,7 +261,7 @@ async function refresh(){
  finally{refreshing=false;if(refreshPending){refreshPending=false;refresh();}}
 }
 function render(p){
- if(p.activeId&&p.activePanelMode){const desired=p.activePanelMode==='wide';if(sidebarOpen!==desired){sidebarOpen=desired;updateSidebar(false);}}
+ if(activeWorkspace!=='client-work-area'&&p.active&&p.activeId&&p.activePanelMode){const desired=p.activePanelMode==='wide';if(sidebarOpen!==desired){sidebarOpen=desired;updateSidebar(false);}}
  const workspace=workspaces.find(w=>w.id===activeWorkspace)||{id:activeWorkspace,name:clientWorkspaceNames.get(activeWorkspace)||'Client Workspace',emoji:'▦'};
  $('current-workspace').textContent=workspace.emoji+'  '+workspace.name;
  document.body.classList.toggle('client-zone-hub',activeWorkspace==='client-work-area');
@@ -386,7 +386,7 @@ sidebarGrip.addEventListener('keydown',async event=>{
  await action('sidebar-resize-save');
  sidebarOpen=next>65;
 });
-function updateSidebar(persist=true){action('sidebar',!sidebarOpen);if(persist&&currentPage?.activeId)action('panel-mode',{id:currentPage.activeId,mode:sidebarOpen?'wide':'thin'});save();}
+function updateSidebar(persist=true){action('sidebar',!sidebarOpen);if(persist&&activeWorkspace!=='client-work-area'&&currentPage?.active?.workspace===activeWorkspace&&currentPage?.activeId)action('panel-mode',{id:currentPage.activeId,mode:sidebarOpen?'wide':'thin'});save();}
 // New Tab launcher: explicit choices, no surprise navigation or new tab until selection.
 const newTabOverlay=$('new-tab-overlay'),newTabAddress=$('new-tab-address'),newTabError=$('new-tab-error');
 const newTabCustomKey='hexora:new-tab-shortcuts:v1';
