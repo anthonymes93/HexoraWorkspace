@@ -70,7 +70,7 @@ function scheduleNativeCodeLifecycle(reason){
 }
 
 // Focus recovery is event-driven; avoid repeatedly stealing keyboard focus from VS Code.
-function restoreNativeWebView(){if(win&&!win.isDestroyed()&&mainViewport&&!isCodeTab(store?.get(activeId))){const view=live.get(activeId);if(view&&!modalVisible){mainViewport.addChildView(view);bounds();}}}
+function restoreNativeWebView(){if(!clientZoneVisible&&win&&!win.isDestroyed()&&mainViewport&&!isCodeTab(store?.get(activeId))){const view=live.get(activeId);if(view&&!modalVisible){mainViewport.addChildView(view);bounds();}}}
 function stopNativeCode(tabId){
  const entry=nativeCodeHosts.get(tabId);if(!entry)return;
  // QUIT restores the real VS Code window to the desktop, preserving unsaved files.
@@ -402,6 +402,54 @@ function wire(t){const view=new WebContentsView({webPreferences:{partition:'pers
  wc.on('did-navigate-in-page',()=>{if(tabStoreClosing||quitting)return;update();store.recordVisit(wc.getURL(),wc.getTitle(),t.id);});
  wc.on('did-start-loading',()=>{loading.set(t.id,true);emit();});
  wc.on('did-stop-loading',()=>{loading.delete(t.id);emit();if(tabLoadingFor===t.id)setTimeout(()=>hideNewTabLoader(t.id),180);});
+
+ // Save top-level scroll per tab and URL. Wait for asynchronous page layout on restore.
+ const scrollMetaKey='pageScroll:'+t.id;
+ let scrollReady=false,scrollBusy=false,lastScroll='',restoreGeneration=0;
+ const capturePageScroll=async()=>{
+  if(!scrollReady||scrollBusy||wc.isDestroyed()||!/^https?:/.test(wc.getURL()))return;
+  scrollBusy=true;
+  try{
+   const url=wc.getURL();
+   const position=await wc.executeJavaScript('({x:window.scrollX,y:window.scrollY})',true);
+   if(url!==wc.getURL()||!Number.isFinite(position?.x)||!Number.isFinite(position?.y))return;
+   const next=JSON.stringify({url,x:position.x,y:position.y});
+   if(next!==lastScroll){store.setMeta(scrollMetaKey,next);lastScroll=next;}
+  }catch{}finally{scrollBusy=false;}
+ };
+ const scrollCaptureTimer=setInterval(()=>{
+  if(activeId===t.id||detached.has(t.id))capturePageScroll();
+ },250);
+ wc.once('destroyed',()=>clearInterval(scrollCaptureTimer));
+ const restorePageScroll=()=>{
+  const generation=++restoreGeneration;
+  scrollReady=false;
+  let saved;
+  try{saved=JSON.parse(store.getMeta(scrollMetaKey)||'null');}catch{}
+  const url=wc.getURL();
+  if(!saved||saved.url!==url||!Number.isFinite(saved.x)||!Number.isFinite(saved.y)){
+   lastScroll='';scrollReady=true;return;
+  }
+  lastScroll=JSON.stringify(saved);
+  const x=Math.max(0,saved.x),y=Math.max(0,saved.y);
+  if(x===0&&y===0){scrollReady=true;return;}
+  // Layout can expand several seconds after DOM ready. Never save the temporary
+  // top-of-page position while waiting, or it would replace the good snapshot.
+  const delays=[100,350,800,1600,3000,5000,8000,12000];
+  for(const delay of delays){
+   setTimeout(async()=>{
+    if(generation!==restoreGeneration||wc.isDestroyed()||wc.getURL()!==url)return;
+    try{
+     const result=await wc.executeJavaScript(
+      '(()=>{const x='+x+',y='+y+';window.scrollTo(x,y);return {x:window.scrollX,y:window.scrollY}})()',true);
+     if(generation!==restoreGeneration)return;
+     const reached=Math.abs(result.x-x)<3&&Math.abs(result.y-y)<3;
+     if(reached||delay===12000){scrollReady=true;restoreGeneration++;}
+    }catch{if(delay===12000){scrollReady=true;restoreGeneration++;}}
+   },delay);
+  }
+ };
+ wc.on('dom-ready',restorePageScroll);
  const draftKey='chatgptDraft:'+t.id;
  let draftBusy=false;
  const draftTimer=setInterval(async()=>{
@@ -511,7 +559,7 @@ function hideNewTabLoader(id){
 const desktopAlerts=new Map();
 let preservingAlertsForQuit=false;
 function saveDesktopAlerts(){
- if(preservingAlertsForQuit||!store)return;
+ if(preservingAlertsForQuit||tabStoreClosing||!store)return;
  const alerts=[...desktopAlerts.values()].filter(r=>!r.window.isDestroyed()).map(r=>{
   const display=screen.getAllDisplays().find(d=>d.id===r.dockDisplayId)||screen.getDisplayMatching(r.window.getBounds());
   return {docked:r.docked,displayId:String(display.id),bounds:r.window.getBounds(),
@@ -782,7 +830,7 @@ function showClientZone(){
   clientZoneView=new WebContentsView({webPreferences:{nodeIntegration:false,contextIsolation:true,sandbox:true,preload:path.join(__dirname,'client-zone-preload.js')}});
   clientZoneView.webContents.loadFile(path.join(__dirname,'client-zone.html')).catch(err=>console.error('[Client Zone] load failed:',err));
  }
- mainViewport.addChildView(clientZoneView);
+ if(!modalVisible)mainViewport.addChildView(clientZoneView);
  clientZoneVisible=true;bounds();emit();
 }
 function sleepClientWorkspace(workspace){
@@ -811,7 +859,9 @@ function hideClientZone(){
  if(clientZoneView&&mainViewport)mainViewport.removeChildView(clientZoneView);
  bounds();
 }
+let usageBeforeTabSwitch=null;
 function activate(id){
+ usageBeforeTabSwitch?.();
  hideClientZone();
  const row=store.get(Number(id));if(!row)return false;
  if(detached.has(row.id)){const popup=detached.get(row.id);if(!popup.isDestroyed()){if(popup.isMinimized())popup.restore();popup.focus();return true;}}
@@ -1166,7 +1216,11 @@ if(hasSingleInstanceLock)app.whenReady().then(()=>{
  syncNativeCodeProjects();
  sidebarWidth=Math.max(58,Math.min(560,Number(store.getMeta('sidebarCustomWidth'))||324));
  const mainTaskbar=safeTaskbarIdentity();
- win=new BrowserWindow({width:1360,height:900,minWidth:700,minHeight:400,title:isDevelopment?'Hexora Workspace [DEV]':'Hexora Workspace',icon:mainTaskbar?.iconPath,autoHideMenuBar:true,...(process.platform==='win32'?{frame:false}: {}),backgroundColor:'#111215',webPreferences:{preload:path.join(__dirname,'preload.js'),contextIsolation:true,sandbox:true,nodeIntegration:false}});
+ const savedMainBounds=(()=>{try{return JSON.parse(store.getMeta('mainWindowBounds')||'null');}catch{return null;}})();
+ const validMainBounds=savedMainBounds&&['x','y','width','height'].every(key=>Number.isFinite(savedMainBounds[key]))&&savedMainBounds.width>=700&&savedMainBounds.height>=400;
+ const displayBounds=validMainBounds?screen.getDisplayMatching(savedMainBounds).workArea:null;
+ const restoredBounds=validMainBounds?{x:Math.max(displayBounds.x,Math.min(savedMainBounds.x,displayBounds.x+displayBounds.width-100)),y:Math.max(displayBounds.y,Math.min(savedMainBounds.y,displayBounds.y+displayBounds.height-80)),width:Math.min(savedMainBounds.width,displayBounds.width),height:Math.min(savedMainBounds.height,displayBounds.height)}:{width:1360,height:900};
+ win=new BrowserWindow({...restoredBounds,minWidth:700,minHeight:400,title:isDevelopment?'Hexora Workspace [DEV]':'Hexora Workspace',icon:mainTaskbar?.iconPath,autoHideMenuBar:true,...(process.platform==='win32'?{frame:false}: {}),backgroundColor:'#111215',webPreferences:{preload:path.join(__dirname,'preload.js'),contextIsolation:true,sandbox:true,nodeIntegration:false}});
  if(process.platform==='win32'){
   ipcMain.removeHandler('main-window:control');
   ipcMain.handle('main-window:control',(event,action)=>{
@@ -1178,6 +1232,151 @@ if(hasSingleInstanceLock)app.whenReady().then(()=>{
    return true;
   });
  }
+ // Persist normal window geometry, not maximized/fullscreen dimensions.
+ let saveMainGeometryTimer=null;
+ const saveMainGeometry=()=>{
+  if(!win||win.isDestroyed()||win.isMinimized())return;
+  const b=win.getNormalBounds();
+  if(b.width>=700&&b.height>=400)store.setMeta('mainWindowBounds',JSON.stringify(b));
+  store.setMeta('mainWindowMaximized',String(win.isMaximized()));
+ };
+ const queueMainGeometry=()=>{
+  clearTimeout(saveMainGeometryTimer);
+  saveMainGeometryTimer=setTimeout(saveMainGeometry,250);
+ };
+ win.on('resize',queueMainGeometry);
+ win.on('move',queueMainGeometry);
+ win.on('maximize',queueMainGeometry);
+ win.on('unmaximize',queueMainGeometry);
+ win.on('close',()=>{clearTimeout(saveMainGeometryTimer);saveMainGeometry();});
+ if(store.getMeta('mainWindowMaximized')==='true')win.maximize();
+ // Separate transparent child window renders above native WebContentsViews.
+ let celebrationWindow=null,celebrationTimer=null;
+ const showCarCelebration=(birthdayMode=false)=>{
+  if(!win||win.isDestroyed())return false;
+  if(celebrationTimer){clearTimeout(celebrationTimer);celebrationTimer=null;}
+  if(celebrationWindow&&!celebrationWindow.isDestroyed()){celebrationWindow.close();celebrationWindow=null;}
+  const b=win.getBounds();
+  celebrationWindow=new BrowserWindow({parent:win,x:b.x,y:b.y,width:b.width,height:b.height,frame:false,transparent:true,show:false,focusable:false,skipTaskbar:true,resizable:false,movable:false,hasShadow:false,backgroundColor:'#00000000',webPreferences:{sandbox:true,contextIsolation:true,nodeIntegration:false}});
+  celebrationWindow.setIgnoreMouseEvents(true,{forward:true});
+  celebrationWindow.loadFile('car-celebration.html',{query:birthdayMode?{mode:'birthday'}:{}}).then(()=>{
+   if(celebrationWindow&&!celebrationWindow.isDestroyed()&&!win.isMinimized())celebrationWindow.showInactive();
+  }).catch(error=>console.warn('[Hexora] Celebration overlay:',error));
+  celebrationTimer=setTimeout(()=>{
+   if(celebrationWindow&&!celebrationWindow.isDestroyed())celebrationWindow.close();
+   celebrationWindow=null;celebrationTimer=null;
+  },5200);
+  return true;
+ };
+ // A tiny, in-memory rolling matcher. Never store or log typed characters.
+ // Works across Chromium web tabs and Hexora UI, without intercepting typing.
+ const birthdayBuffers=new WeakMap();
+ const watchBirthdayTyping=(contents)=>{
+  if(!contents||contents.isDestroyed())return;
+  contents.on('before-input-event',(_event,input)=>{
+   if(input.type!=='keyDown'||input.isAutoRepeat||input.control||input.meta||input.alt)return;
+   if(!contents.isFocused())return;
+   const key=input.key;
+   if(key==='Backspace'){birthdayBuffers.set(contents,(birthdayBuffers.get(contents)||'').slice(0,-1));return;}
+   if(key==='Escape'||key==='Enter'||key==='Tab'){birthdayBuffers.set(contents,'');return;}
+   if(typeof key!=='string'||key.length!==1)return;
+   const next=((birthdayBuffers.get(contents)||'')+key.toLowerCase()).slice(-8);
+   birthdayBuffers.set(contents,next);
+   if(next==='birthday'){
+    birthdayBuffers.set(contents,'');
+    showCarCelebration(true);
+   }
+  });
+  contents.on('destroyed',()=>birthdayBuffers.delete(contents));
+ };
+ const {webContents:electronWebContents}=require('electron');
+ for(const contents of electronWebContents.getAllWebContents())watchBirthdayTyping(contents);
+ app.on('web-contents-created',(_event,contents)=>watchBirthdayTyping(contents));
+ const syncCelebration=()=>{
+  if(!celebrationWindow||celebrationWindow.isDestroyed()||!win||win.isDestroyed())return;
+  if(win.isMinimized()){celebrationWindow.hide();return;}
+  celebrationWindow.setBounds(win.getBounds());
+ };
+ win.on('resize',syncCelebration);
+ win.on('move',syncCelebration);
+ win.on('minimize',()=>{if(celebrationWindow&&!celebrationWindow.isDestroyed())celebrationWindow.hide();});
+ win.on('restore',syncCelebration);
+ win.on('close',()=>{clearTimeout(celebrationTimer);if(celebrationWindow&&!celebrationWindow.isDestroyed())celebrationWindow.close();});
+
+ // Foreground-only usage accounting. A tab contributes to exactly one workspace.
+ let timeDashboard=null;
+ let usageData=(()=>{try{return JSON.parse(store.getMeta('usageTrackingV1')||'{}');}catch{return {};}})();
+ let usageLast=Date.now();
+ usageBeforeTabSwitch=()=>usageFlush();
+ const usageFlush=()=>{
+  const now=Date.now(),elapsed=Math.max(0,Math.min(now-usageLast,15000));usageLast=now;
+  const row=store.get(activeId);
+  // Never attribute time while another application is active, minimized or idle.
+  if(!row||!win||win.isDestroyed()||!win.isFocused()||win.isMinimized()||!win.isVisible()||modalVisible||clientZoneVisible)return;
+  const idle=require('electron').powerMonitor.getSystemIdleTime();
+  if(idle>=60)return;
+  const day=new Date(now).toLocaleDateString('en-CA');
+  const key=day+'|'+row.id;
+  const entry=usageData[key]||{date:day,id:row.id,workspace:row.workspace,title:row.title||row.url||'Untitled tab',ms:0};
+  entry.ms+=elapsed;entry.title=row.title||row.url||entry.title;entry.workspace=row.workspace;
+  usageData[key]=entry;
+ };
+ const saveUsage=()=>{usageFlush();store.setMeta('usageTrackingV1',JSON.stringify(usageData));};
+ const usageTimer=setInterval(saveUsage,1000);
+ win.on('blur',saveUsage);
+ win.on('minimize',saveUsage);
+ const usageSnapshot=()=>{saveUsage();return Object.values(usageData);};
+ const openTimeDashboard=()=>{
+  if(timeDashboard&&!timeDashboard.isDestroyed()){timeDashboard.show();timeDashboard.focus();return true;}
+  timeDashboard=new BrowserWindow({parent:win,width:1120,height:780,minWidth:750,minHeight:520,title:'Hexora · Time Intelligence',backgroundColor:'#090e1b',autoHideMenuBar:true,webPreferences:{preload:path.join(__dirname,'preload.js'),contextIsolation:true,sandbox:true,nodeIntegration:false}});
+  timeDashboard.loadFile('time-intelligence.html').catch(console.error);
+  timeDashboard.on('closed',()=>{timeDashboard=null;});
+  return true;
+ };
+ ipcMain.removeHandler('usage:snapshot');
+ ipcMain.handle('usage:snapshot',event=>{
+  if(event.sender!==win.webContents&&event.sender!==timeDashboard?.webContents)throw Error('Unauthorized usage request');
+  return usageSnapshot();
+ });
+ win.on('close',()=>{clearInterval(usageTimer);saveUsage();if(timeDashboard&&!timeDashboard.isDestroyed())timeDashboard.close();});
+
+ // Global Notes Studio: shared across all workspaces, persisted locally in Hexora's profile.
+ let notesWindow=null;
+ const notesPath=path.join(app.getPath('userData'),'hexora-global-notes.json');
+ const loadNotes=()=>{
+  try{const value=JSON.parse(fs.readFileSync(notesPath,'utf8'));return Array.isArray(value)?value:[];}catch{return [];}
+ };
+ let globalNotes=loadNotes();
+ const persistNotes=()=>{
+  const tmp=notesPath+'.tmp';
+  fs.writeFileSync(tmp,JSON.stringify(globalNotes),'utf8');
+  fs.renameSync(tmp,notesPath);
+ };
+ const openNotes=()=>{
+  if(notesWindow&&!notesWindow.isDestroyed()){notesWindow.show();notesWindow.focus();return true;}
+  notesWindow=new BrowserWindow({parent:win,width:1120,height:800,minWidth:760,minHeight:520,title:'Hexora · Notes Studio',backgroundColor:'#0b1020',autoHideMenuBar:true,webPreferences:{preload:path.join(__dirname,'preload.js'),contextIsolation:true,sandbox:true,nodeIntegration:false}});
+  notesWindow.loadFile('notes-studio.html').catch(error=>console.error('[Hexora Notes]',error));
+  notesWindow.on('closed',()=>{notesWindow=null;});
+  return true;
+ };
+ ipcMain.removeHandler('notes:request');
+ ipcMain.handle('notes:request',(event,action,payload)=>{
+  if(!notesWindow||notesWindow.isDestroyed()||event.sender!==notesWindow.webContents)throw Error('Unauthorized notes request');
+  if(action==='list')return globalNotes;
+  if(action==='save'){
+   if(!payload||typeof payload.id!=='string'||!/^[a-zA-Z0-9_-]{1,80}$/.test(payload.id))throw Error('Invalid note ID');
+   if(typeof payload.title!=='string'||typeof payload.body!=='string'||payload.title.length>300||payload.body.length>500000)throw Error('Note exceeds size limit');
+   const existing=globalNotes.find(n=>n.id===payload.id);
+   const note={id:payload.id,title:payload.title,body:payload.body,pinned:!!payload.pinned,createdAt:existing?.createdAt||Date.now(),updatedAt:Date.now()};
+   if(existing)Object.assign(existing,note);else globalNotes.unshift(note);
+   persistNotes();return note;
+  }
+  if(action==='delete'){
+   globalNotes=globalNotes.filter(n=>n.id!==payload);persistNotes();return true;
+  }
+  throw Error('Unknown notes action');
+ });
+ win.on('close',()=>{if(notesWindow&&!notesWindow.isDestroyed())notesWindow.close();});
  safeApplyTaskbar(win,mainTaskbar);
  if(isDevelopment){
   // A loaded HTML title may overwrite BrowserWindow.title; keep the native
@@ -1534,6 +1733,9 @@ if(hasSingleInstanceLock)app.whenReady().then(()=>{
  ipcMain.handle('tabs:lookup',(_e,id)=>{const row=store.get(Number(id));return row?pageRow(row):null;});
  ipcMain.handle('tabs:action',(event,action,arg)=>{
   const current=store.get(activeId);const wc=live.get(activeId)?.webContents;
+  if(action==='notes-studio:open')return openNotes();
+  if(action==='time-intelligence:open')return openTimeDashboard();
+  if(action==='car-celebration')return showCarCelebration();
   if(action==='dock-settings:open')return openDockSettings();
   if(action==='demo-alert:open')return openDemoAlert();
   if(action==='sleep-client-workspace')return sleepClientWorkspace(arg);
@@ -1761,6 +1963,11 @@ if(hasSingleInstanceLock)app.whenReady().then(()=>{
   else if(action==='notifications-drawer'){notificationsOpen=!!arg;bounds();return true;}
   else if(action==='modal'){
    modalVisible=!!arg;
+   if(clientZoneVisible&&clientZoneView){
+    if(modalVisible){mainViewport.removeChildView(clientZoneView);win.webContents.focus();}
+    else {mainViewport.addChildView(clientZoneView);bounds();clientZoneView.webContents.focus();}
+    return true;
+   }
    if(isCodeTab(store.get(activeId))){if(modalVisible){hideNativeCode();win.webContents.focus();}else showNativeCode();return true;}
    const view=live.get(activeId);
    if(view){
@@ -1799,7 +2006,7 @@ if(hasSingleInstanceLock)app.whenReady().then(()=>{
    if(win&&!win.isDestroyed())win.close();
   });
  });
- win.on('closed',()=>{if(nativeCodeLifecycleTimer){clearTimeout(nativeCodeLifecycleTimer);nativeCodeLifecycleTimer=null;}quitting=true;if(nativeCodeInstaller&&nativeCodeInstaller.exitCode===null)nativeCodeInstaller.kill();stopAllNativeCode();for(const folder of [...extensionPopups.keys()])closeExtensionPopup(folder);if(sidebarAnimation)clearInterval(sidebarAnimation);for(const popup of detached.values())if(!popup.isDestroyed())popup.close();detached.clear();clearInterval(recoveryTimer);recoveryPassword=null;clearTimeout(stateTimer);win=null;for(const id of Array.from(live.keys()))discard(id);vault?.lock();tabStoreClosing=true;store.close();});
+ win.on('closed',()=>{saveDesktopAlerts();preservingAlertsForQuit=true;if(nativeCodeLifecycleTimer){clearTimeout(nativeCodeLifecycleTimer);nativeCodeLifecycleTimer=null;}quitting=true;if(nativeCodeInstaller&&nativeCodeInstaller.exitCode===null)nativeCodeInstaller.kill();stopAllNativeCode();for(const folder of [...extensionPopups.keys()])closeExtensionPopup(folder);if(sidebarAnimation)clearInterval(sidebarAnimation);for(const popup of detached.values())if(!popup.isDestroyed())popup.close();detached.clear();clearInterval(recoveryTimer);recoveryPassword=null;clearTimeout(stateTimer);win=null;for(const id of Array.from(live.keys()))discard(id);vault?.lock();tabStoreClosing=true;store.close();});
  // Register every IPC handler before the renderer can issue actions.
  const stopCornerGoogleGesture=require('./corner-google-gesture').startCornerGoogleGesture();
  win.once('closed',stopCornerGoogleGesture);

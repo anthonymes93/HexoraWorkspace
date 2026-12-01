@@ -261,7 +261,7 @@ async function refresh(){
  finally{refreshing=false;if(refreshPending){refreshPending=false;refresh();}}
 }
 function render(p){
- if(p.activeId&&p.activePanelMode){const desired=p.activePanelMode==='wide';if(sidebarOpen!==desired){sidebarOpen=desired;updateSidebar(false);}}
+ if(!frameCompact&&!sidebarWasAnimating&&activeWorkspace!=='client-work-area'&&p.active&&p.activeId&&p.activePanelMode){const desired=p.activePanelMode==='wide';if(sidebarOpen!==desired){sidebarOpen=desired;updateSidebar(false);}}
  const workspace=workspaces.find(w=>w.id===activeWorkspace)||{id:activeWorkspace,name:clientWorkspaceNames.get(activeWorkspace)||'Client Workspace',emoji:'▦'};
  $('current-workspace').textContent=workspace.emoji+'  '+workspace.name;
  document.body.classList.toggle('client-zone-hub',activeWorkspace==='client-work-area');
@@ -386,7 +386,7 @@ sidebarGrip.addEventListener('keydown',async event=>{
  await action('sidebar-resize-save');
  sidebarOpen=next>65;
 });
-function updateSidebar(persist=true){action('sidebar',!sidebarOpen);if(persist&&currentPage?.activeId)action('panel-mode',{id:currentPage.activeId,mode:sidebarOpen?'wide':'thin'});save();}
+function updateSidebar(persist=true){action('sidebar',!sidebarOpen);if(persist&&activeWorkspace!=='client-work-area'&&currentPage?.active?.workspace===activeWorkspace&&currentPage?.activeId)action('panel-mode',{id:currentPage.activeId,mode:sidebarOpen?'wide':'thin'});save();}
 // New Tab launcher: explicit choices, no surprise navigation or new tab until selection.
 const newTabOverlay=$('new-tab-overlay'),newTabAddress=$('new-tab-address'),newTabError=$('new-tab-error');
 const newTabCustomKey='hexora:new-tab-shortcuts:v1';
@@ -632,7 +632,12 @@ $('notion-rail').onclick=async()=>{
 };
 for(const id of ['back','forward','reload'])$(id).onclick=()=>action(id);
 for(const id of ['external','settings-rail'])$(id).onclick=()=>action('open-external');
-const toggleSidebar=()=>{sidebarOpen=!sidebarOpen;updateSidebar();};
+const toggleSidebar=()=>{
+ // Focus mode hides the sidebar independently of its saved open preference.
+ // An explicit sidebar click must exit focus mode before opening the panel.
+ if(frameCompact){setCompactFrame(false);sidebarOpen=true;updateSidebar();return;}
+ sidebarOpen=!sidebarOpen;updateSidebar();
+};
 $('toggle-sidebar').onclick=toggleSidebar;
 $('collapse-sidebar').onclick=toggleSidebar;
 $('add-workspace').onclick=()=>openWorkspaceEditor(null);
@@ -657,7 +662,8 @@ window.hexora.onDeepLink(async target=>{
   if(target.tabId!==null&&!tab){linkToast('That tab was closed or is not on this device');return;}
   // Resolve a moved tab from SQLite rather than trusting its old workspace URL.
   const destination=tab?.workspace||target.workspace;
-  if(!workspaces.some(w=>w.id===destination)){linkToast('Workspace not found on this device');return;}
+  // Client Work Zone sub-workspaces are dynamic and are not in the main workspace list.
+  if(!destination.startsWith('client:')&&!workspaces.some(w=>w.id===destination)){linkToast('Workspace not found on this device');return;}
   activeWorkspace=destination;offset=0;save();
   if(tab)await action('activate',tab.id);
   else await action('switch-workspace',destination);
@@ -1433,7 +1439,7 @@ window.hexora.onSidebarFrame((width,transitioning=false,target=null)=>{
  sidebarWasAnimating=transitioning;
  root.style.setProperty('--hexora-panel-width',(value-58)+'px');
  root.style.setProperty('--hexora-content-left',value+'px');
- if(!sidebarDrag)sidebarOpen=value>65;
+ if(!sidebarDrag&&!transitioning)sidebarOpen=value>65;
  if(!transitioning){
   body.classList.remove('sidebar-auto-transition','sidebar-transition-icons');
   if(!sidebarFastDrag)applySidebarBreakpoint(value);
@@ -2052,3 +2058,35 @@ $('open-pc-tv')?.addEventListener('click',()=>window.hexora.pcTv.open().catch(er
  checkDue();
  syncQuickLinks();
 })();
+
+
+// Render above embedded websites through a transparent Electron child window.
+(()=>{
+ const car=document.getElementById('car-placeholder-rail');
+ if(!car)return;
+ car.title='Launch a full-window celebration';
+ car.setAttribute('aria-label','Launch confetti celebration');
+ car.addEventListener('click',()=>window.hexora.action('car-celebration').catch(error=>console.error('[Hexora] Car celebration:',error)));
+})();
+
+$('time-intelligence-rail')?.addEventListener('click',()=>window.hexora.action('time-intelligence:open').catch(console.error));
+
+$('notes-studio-rail')?.addEventListener('click',()=>window.hexora.action('notes-studio:open').catch(console.error));
+
+ // Keep the blue app rail at the same scroll position after Hexora restarts.
+ (() => {
+  const rail=document.querySelector('.rail');
+  if(!rail)return;
+  const key='hexora:app-rail-scroll-top';
+  const saved=Number(localStorage.getItem(key));
+  if(Number.isFinite(saved)&&saved>=0)rail.scrollTop=saved;
+  let frame=0;
+  rail.addEventListener('scroll',()=>{
+   if(frame)cancelAnimationFrame(frame);
+   frame=requestAnimationFrame(()=>{
+    localStorage.setItem(key,String(rail.scrollTop));
+    frame=0;
+   });
+  },{passive:true});
+  window.addEventListener('pagehide',()=>localStorage.setItem(key,String(rail.scrollTop)));
+ })();

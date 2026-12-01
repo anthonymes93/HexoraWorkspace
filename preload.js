@@ -1,5 +1,7 @@
 const {contextBridge,ipcRenderer}=require('electron');
 contextBridge.exposeInMainWorld('hexora',{
+ notes:{request:(action,payload)=>ipcRenderer.invoke('notes:request',action,payload)},
+ usageSnapshot:()=>ipcRenderer.invoke('usage:snapshot'),
  startPushwardAlarm:()=>ipcRenderer.invoke('pushward:alarm:start'),
  windowControl:action=>ipcRenderer.invoke('main-window:control',action),
  codePicker:{locations:()=>ipcRenderer.invoke('code-picker:locations'),list:folder=>ipcRenderer.invoke('code-picker:list',folder),favorite:folder=>ipcRenderer.invoke('code-picker:favorite',folder)},
