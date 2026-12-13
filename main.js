@@ -778,8 +778,18 @@ function setSidebarWidth(collapsed){
 
 function pageRow(r){const codeProject=isCodeTab(r)?store.getCodeProject(r.id)?.project_path||null:null;
  return{id:r.id,url:r.url,nativeCode:isCodeTab(r),nativeCodeProject:codeProject,nativeCodeProjectMissing:!!codeProject&&!fs.existsSync(codeProject),title:store.getMeta('tabCustomTitle:'+r.id)||r.title,workspace:r.workspace,pinned:!!r.pinned,muted:!!r.muted,lastActive:r.last_active,ordinal:r.ordinal,favicon:(favicons.get(r.id)?.origin===originOf(r.url)?favicons.get(r.id)?.url:null)||store.getMeta('favicon:'+originOf(r.url))||null,faviconFallback:(()=>{try{const u=new URL(r.url);return ['http:','https:'].includes(u.protocol)?u.origin+'/favicon.ico':null;}catch{return null;}})(),active:r.id===activeId,detached:detached.has(r.id),loading:!!loading.get(r.id),suspended:isCodeTab(r)?false:!live.has(r.id),chromeMode:chromeMode(r.id),panelMode:panelMode(r.id),panelPreference:panelPreference(r.id)};}
-function state(workspace='web',offset=0){const active=activeId?store.get(activeId):null;return{activeId,total:store.total(),counts:store.counts(),tabs:store.page(workspace,offset,50).map(pageRow),active:active?.workspace===workspace?active:null,activePanelMode:activeId?panelMode(activeId):'wide',stackData:store.stacks(workspace),offset};}
+function state(workspace='web',offset=0){const active=activeId?store.get(activeId):null;return{activeId,total:store.total(),counts:store.counts(),tabs:store.page(workspace,offset,50).map(pageRow),active:active?.workspace===workspace?active:null,activePanelMode:activeId?panelMode(activeId):'wide',emptyWorkspace:!activeId&&!clientZoneVisible?store.getMeta('emptyWorkspace'):null,stackData:store.stacks(workspace),offset};}
 function emit(){if(!win||win.isDestroyed())return;clearTimeout(stateTimer);stateTimer=setTimeout(()=>{if(!win||win.isDestroyed())return;win.webContents.send('tabs:changed');},70);}
+function showEmptyWorkspace(workspace){
+ hideClientZone();
+ if(isCodeTab(store.get(activeId)))hideNativeCode(activeId);
+ if(tabLoadingFor)hideNewTabLoader(tabLoadingFor);
+ for(const [id,view] of live)if(!detached.has(id))mainViewport.removeChildView(view);
+ activeId=null;
+ store.setMeta('activeId','0');
+ store.setMeta('emptyWorkspace',workspace);
+ bounds();emit();
+}
 function showClientZone(){
  if(!win||win.isDestroyed()||!mainViewport)return;
  if(isCodeTab(store.get(activeId)))hideNativeCode(activeId);
@@ -807,7 +817,7 @@ ipcMain.handle('client-zone:open',(event,id,name)=>{
  const workspace='client:'+id;
  const selected=Number(store.getMeta('workspaceActive:'+workspace));
  const candidate=(selected&&store.get(selected)?.workspace===workspace?selected:null)||store.page(workspace,0,1)[0]?.id;
- if(candidate)activate(candidate);else newTab(workspace);
+ if(candidate)activate(candidate);else showEmptyWorkspace(workspace);
  win.webContents.send('client-zone:selected',{id,name:String(name).slice(0,120),workspace});
  return true;
 });
@@ -827,7 +837,7 @@ function activate(id){
  if(!isCodeTab(row))store.setMeta('nativeCodeLastWebId',String(row.id));
  for(const [otherId,view] of live)if(otherId!==row.id&&!detached.has(otherId))mainViewport.removeChildView(view);
  if(tabLoadingFor&&tabLoadingFor!==row.id)hideNewTabLoader(tabLoadingFor);
- activeId=row.id;store.setMeta('workspaceActive:'+row.workspace,String(row.id));const t=toModel(row);t.lastActive=Date.now();store.save(t);store.setMeta('activeId',String(row.id));
+ activeId=row.id;store.setMeta('emptyWorkspace','');store.setMeta('workspaceActive:'+row.workspace,String(row.id));const t=toModel(row);t.lastActive=Date.now();store.save(t);store.setMeta('activeId',String(row.id));
  if(isCodeTab(row)){if(!modalVisible)showNativeCode();else hideNativeCode();evict();emit();return true;}
  let view=live.get(row.id);if(!view){view=wire(t);live.set(row.id,view);}
  if(!modalVisible){
@@ -1023,7 +1033,7 @@ function closeTab(id){id=Number(id);favicons.delete(id);const closing=store.get(
   try{clearSession(app.getPath('userData'),id);}catch(error){console.warn('Could not clear VS Code session',id,error.message);}
  }
  if(detached.has(id)){const popup=detached.get(id);setDetachedSaved(id,false);detached.delete(id);if(!popup.isDestroyed())popup.close();}
- discard(id);store.delete(id);if(activeId===id){activeId=null;const sameWorkspace=store.page(closing.workspace,0,50).find(t=>!detached.has(t.id));const target=sameWorkspace?.id||store.lastActiveId();if(target)activate(target);else newTab(closing.workspace);}emit();}
+ discard(id);store.delete(id);if(activeId===id){activeId=null;const sameWorkspace=store.page(closing.workspace,0,50).find(t=>!detached.has(t.id));if(sameWorkspace)activate(sameWorkspace.id);else showEmptyWorkspace(closing.workspace);}emit();}
 function sweep(){const now=Date.now();for(const id of Array.from(live.keys())){if(id===activeId)continue;const t=store.get(id),v=live.get(id);if(!t){discard(id);continue;}if(detached.has(id)||t.pinned||now-t.last_active<IDLE_MS||v.webContents.isLoading()||v.webContents.isCurrentlyAudible?.())continue;discard(id);}emit();}
 function detachTab(id){
  id=Number(id);const row=store.get(id);
@@ -1345,7 +1355,7 @@ if(hasSingleInstanceLock)app.whenReady().then(()=>{
   });
   console.info('[Hexora DEV] Electron development build; app:',app.getAppPath(),'; profile:',app.getPath('userData'));
  }
- mainViewport=new View();win.contentView.addChildView(mainViewport);
+ mainViewport=new View();mainViewport.setBackgroundColor('#00000000');win.contentView.addChildView(mainViewport);
  require('./dev-companion-state').manageWindow('main',win);
  require('./email-app').register(win);
  require('./pc-tv').register(win);
@@ -1380,7 +1390,7 @@ if(hasSingleInstanceLock)app.whenReady().then(()=>{
    if(event.sender!==win.webContents)throw Error('Invalid deep-link caller.');
    deepLinkReady=true;deliverDeepLinks();return true;
   });
- const last=Number(store.getMeta('activeId'));if(!last||!activate(last)){const backup=store.lastActiveId();if(!backup||!activate(backup))newTab();}
+ const last=Number(store.getMeta('activeId'));const empty=store.getMeta('emptyWorkspace');if(empty)showEmptyWorkspace(empty);else if(!last||!activate(last)){const backup=store.lastActiveId();if(!backup||!activate(backup))showEmptyWorkspace('web');}
  // Reopen each detached tab at its saved screen position after the primary workspace starts.
  // Missing/deleted tab IDs are cleaned up, and one bad window cannot prevent startup.
  for(const id of savedDetachedIds()){
@@ -1755,7 +1765,7 @@ if(hasSingleInstanceLock)app.whenReady().then(()=>{
    if(workspace==='client-work-area'){showClientZone();return true;}
    const selected=Number(store.getMeta('workspaceActive:'+workspace));
    const candidate=(selected&&store.get(selected)?.workspace===workspace?selected:null)||store.page(workspace,0,1)[0]?.id;
-   if(candidate)activate(candidate);else newTab(workspace);
+   if(candidate)activate(candidate);else showEmptyWorkspace(workspace);
    return true;
   }
   else if(action==='stack-row-height'){TOP_HEIGHT=Number.isFinite(arg)?Math.max(95,Math.min(95+34*100,Math.round(arg))):95;bounds();return true;}

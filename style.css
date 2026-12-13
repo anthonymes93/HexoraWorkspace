@@ -1298,3 +1298,15 @@ body.hexora-compact-frame .top-main>.top>div:first-child{transform:none}
 
 /* Keep the focus gesture hit target outside the draggable titlebar region. */
 .main-titlebar-drag>.frame-top-edge{height:6px;left:58px;right:132px;z-index:121;-webkit-app-region:no-drag;pointer-events:auto;touch-action:none}
+
+/* Empty workspace backing, below all native content and toolbar controls. */
+#workspace-idle{position:absolute;left:var(--hexora-content-left);right:0;top:120px;bottom:0;display:grid;place-items:center;pointer-events:none;overflow:hidden;background:radial-gradient(ellipse at center,var(--hx-accent-soft),transparent 65%);text-align:center;padding:24px}
+#workspace-idle[hidden]{display:none}
+body.hexora-compact-frame #workspace-idle{top:69px}
+.workspace-idle-inner{animation:hexora-idle-in .6s ease-out;max-width:620px}
+.workspace-idle-inner svg{width:48px;height:48px;fill:none;stroke:var(--hx-accent);stroke-width:1.2;margin-bottom:18px}
+.workspace-idle-brand{font-size:12px;letter-spacing:.55em;color:var(--hx-accent);font-weight:700}
+.workspace-idle-inner h2{font-size:clamp(20px,2.5vw,34px);font-weight:500;letter-spacing:-.03em;margin:24px 0 12px}
+.workspace-idle-inner p{opacity:.55;font-size:13px}
+@keyframes hexora-idle-in{from{opacity:0;transform:translateY(8px)}to{opacity:1;transform:translateY(0)}}
+@media(prefers-reduced-motion:reduce){.workspace-idle-inner{animation:none}}
