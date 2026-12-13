@@ -380,12 +380,21 @@ function wire(t){
  if(isPinterest(t.url))pinterestViews.add(view);
  const wc=view.webContents;
  wc.on('context-menu',(_event,params)=>{
-  const candidate=params.linkURL||wc.getURL();
-  const video=require('./pc-tv').safeVideoUrl(candidate);
-  if(!video)return;
-  Menu.buildFromTemplate([{label:'Send to PC TV',click:()=>{
-   try{require('./pc-tv').sendVideo(video);}catch(error){console.error('[PC TV] Send video failed:',error);}
-  }}]).popup({window:win});
+  const items=[];
+  let link=null;
+  try{const url=new URL(params.linkURL);if(['http:','https:'].includes(url.protocol))link=url.href;}catch{}
+  if(link){
+   items.push({label:'Open link in new tab',click:()=>{const row=store.get(t.id);if(row)newTab(row.workspace,link,row.id);}});
+   items.push({label:'Copy link address',click:()=>clipboard.writeText(link)});
+  }
+  const video=require('./pc-tv').safeVideoUrl(params.linkURL||wc.getURL());
+  if(video){
+   if(items.length)items.push({type:'separator'});
+   items.push({label:'Send to PC TV',click:()=>{
+    try{require('./pc-tv').sendVideo(video);}catch(error){console.error('[PC TV] Send video failed:',error);}
+   }});
+  }
+  if(items.length)Menu.buildFromTemplate(items).popup({window:detached.get(t.id)||win});
  });
  wc.setAudioMuted(!!t.muted);
  if(chromeMode(t.id))wc.setUserAgent(chromeUserAgent(wc));
