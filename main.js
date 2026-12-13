@@ -1421,6 +1421,17 @@ if(hasSingleInstanceLock)app.whenReady().then(()=>{
    request.on('error',reject);request.end(payload);
   });
  });
+ const restoreSettingsPath=path.join(dataDir,'hexora-restore-settings.json');
+ ipcMain.on('recovery:pending-settings',event=>{
+  event.returnValue=null;
+  if(event.sender!==win.webContents)return;
+  try{const settings=JSON.parse(fs.readFileSync(restoreSettingsPath,'utf8'));if(settings.version===1&&settings.storage)event.returnValue=settings;}catch{}
+ });
+ ipcMain.on('recovery:ack-settings',event=>{
+  event.returnValue=false;
+  if(event.sender!==win.webContents)return;
+  fs.rmSync(restoreSettingsPath,{force:true});event.returnValue=true;
+ });
  ipcMain.handle('recovery:status',()=>({directory:recoveryDir,enabled:!!(recoveryDir&&recoveryPassword),lastBackup}));
  ipcMain.handle('recovery:configure',async(_e,password)=>{
   if(typeof password!=='string'||password.length<12)throw new Error('Enter a recovery password of at least 12 characters.');
@@ -1436,7 +1447,8 @@ if(hasSingleInstanceLock)app.whenReady().then(()=>{
   recoveryBusy=true;
   try{
    // Synchronous SQLite snapshot is fast for small workspaces; large databases may pause the UI.
-   const result=snapshot(store,recoveryDir,recoveryPassword,{});
+   const settings=await win.webContents.executeJavaScript('window.hexoraRecoverySnapshot()');
+   const result=snapshot(store,recoveryDir,recoveryPassword,settings);
    lastBackup={time:new Date().toISOString(),...result};
    return lastBackup;
   }finally{recoveryBusy=false;}
@@ -1456,7 +1468,7 @@ if(hasSingleInstanceLock)app.whenReady().then(()=>{
   if(confirmation.response!==1){fs.rmSync(path.join(dataDir,'hexora-restore-pending.sqlite'),{force:true});fs.rmSync(path.join(dataDir,'hexora-restore-settings.json'),{force:true});return{cancelled:true};}
   app.relaunch();app.quit();return{restarting:true};
  });
- recoveryTimer=setInterval(()=>{if(recoveryPassword&&recoveryDir&&!recoveryBusy){try{backupNow();}catch(err){console.error('Hexora scheduled backup failed:',err);}}},60*60*1000);
+ recoveryTimer=setInterval(()=>{if(recoveryPassword&&recoveryDir&&!recoveryBusy){backupNow().catch(err=>console.error('Hexora scheduled backup failed:',err));}},60*60*1000);
  ipcMain.handle('extensions:list',()=>extensionList());
  ipcMain.handle('extensions:diagnostics',(_e,folder)=>getExtensionDiagnostics(folder));
  ipcMain.handle('extensions:probe-worker',async(_e,folder)=>{
