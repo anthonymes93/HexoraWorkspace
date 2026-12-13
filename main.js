@@ -494,7 +494,7 @@ function wire(t){
   const route=target.pathname+' '+target.search+' '+(frameName||'');
   if(/(^|\.)(accounts\.google\.com|login\.microsoftonline\.com|appleid\.apple\.com|paypal\.com|stripe\.com|checkout\.square\.site)$/.test(host)||/oauth|authorize|sign[-_]?in|log[-_]?in|checkout|payment|sso|auth(?:entication)?(?:[\/_-]|$)/i.test(route))return;
   if(!popup.isDestroyed()){
-   pageStrips?.install(popup,()=>popup.getTitle());
+   pageStrips?.install(popup,t.id,()=>popup.getTitle());
    popup.maximize();
   }
  });
@@ -881,7 +881,7 @@ function activate(id){
  for(const [otherId,view] of live)if(otherId!==row.id&&!detached.has(otherId))mainViewport.removeChildView(view);
  if(tabLoadingFor&&tabLoadingFor!==row.id)hideNewTabLoader(tabLoadingFor);
  activeId=row.id;store.setMeta('emptyWorkspace','');store.setMeta('workspaceActive:'+row.workspace,String(row.id));const t=toModel(row);t.lastActive=Date.now();store.save(t);store.setMeta('activeId',String(row.id));
- if(isCodeTab(row)){if(!modalVisible)showNativeCode();else hideNativeCode();evict();emit();return true;}
+ if(isCodeTab(row)){pageStrips?.layout();if(!modalVisible)showNativeCode();else hideNativeCode();evict();emit();return true;}
  let view=live.get(row.id);if(!view){view=wire(t);live.set(row.id,view);}
  if(!modalVisible){
   mainViewport.addChildView(view);
@@ -1070,7 +1070,7 @@ function evict(){if(live.size<=MAX_LIVE)return;const candidates=Array.from(live.
  candidates.sort((a,b)=>(store.get(a)?.last_active||0)-(store.get(b)?.last_active||0));
  while(live.size>MAX_LIVE&&candidates.length)discard(candidates.shift());}
 function newTab(workspace='web',url=HOME,afterId=null){const id=store.nextId(),t={id,title:'New tab',url:safeUrl(url),workspace:typeof workspace==='string'?workspace:'web',pinned:false,muted:false,lastActive:Date.now(),ordinal:id};if(afterId&&store.get(afterId)?.workspace===t.workspace)store.insertAfter(t,afterId);else store.save(t);activate(id);if(safeUrl(url)===HOME)showNewTabLoader(id);return id;}
-function closeTab(id){id=Number(id);favicons.delete(id);const closing=store.get(id);if(!closing)return;
+function closeTab(id){id=Number(id);pageStrips?.release(id);favicons.delete(id);const closing=store.get(id);if(!closing)return;
  if(isCodeTab(closing)){
   stopNativeCode(id);
   try{clearSession(app.getPath('userData'),id);}catch(error){console.warn('Could not clear VS Code session',id,error.message);}
@@ -1101,9 +1101,9 @@ function detachTab(id){
  const popup=new BrowserWindow({x,y,width:w,height:h,minWidth:400,minHeight:300,title:'Hexora · '+(row.title||'ChatGPT'),icon:taskbar?.iconPath,backgroundColor:'#111215',autoHideMenuBar:true,webPreferences:{preload:path.join(__dirname,'preload.js'),contextIsolation:true,sandbox:true,nodeIntegration:false}});
  popup.hexoraTabId=id;
  safeApplyTaskbar(popup,taskbar);
- pageStrips?.install(popup,()=>store.get(popup.hexoraTabId)?.title);
  popup.loadFile('detached.html',{query:{tab:String(id)}});
  popup.webContents.on('did-finish-load',()=>popup.webContents.send('detached:owner',{id:popup.hexoraTabId,title:store.get(popup.hexoraTabId)?.title||'ChatGPT'}));
+ pageStrips?.release(id);
  detached.set(id,popup);
  setDetachedSaved(id,true);
  popup.contentView.addChildView(view);
@@ -1132,6 +1132,8 @@ function detachTab(id){
   else if(other&&other!==id)activate(other);
   else newTab(row.workspace);
  }
+ // A detached tab leaves the browser. Anchor it to the tab left in view.
+ pageStrips?.install(popup,activeId,()=>store.get(popup.hexoraTabId)?.title);
  popup.focus();emit();return true;
 }
 
@@ -1403,7 +1405,10 @@ if(hasSingleInstanceLock)app.whenReady().then(()=>{
   console.info('[Hexora DEV] Electron development build; app:',app.getAppPath(),'; profile:',app.getPath('userData'));
  }
  mainViewport=new View();mainViewport.setBackgroundColor('#00000000');win.contentView.addChildView(mainViewport);
- if(process.platform==='win32')pageStrips=createPageStrips(win,mainViewport);
+ if(process.platform==='win32')pageStrips=createPageStrips(win,mainViewport,
+  ()=>modalVisible||clientZoneVisible?null:activeId,
+  id=>live.get(id)?.webContents,
+  id=>!!id&&!detached.has(id)&&!!store.get(id));
  require('./dev-companion-state').manageWindow('main',win);
  require('./email-app').register(win);
  require('./pc-tv').register(win);
@@ -2002,7 +2007,7 @@ if(hasSingleInstanceLock)app.whenReady().then(()=>{
   else if(action==='quick-toast-visible'){quickToastOpen=!!arg;bounds();return true;}
   else if(action==='notifications-drawer'){notificationsOpen=!!arg;bounds();return true;}
   else if(action==='modal'){
-   modalVisible=!!arg;
+   modalVisible=!!arg;pageStrips?.layout();
    if(clientZoneVisible&&clientZoneView){
     if(modalVisible){mainViewport.removeChildView(clientZoneView);win.webContents.focus();}
     else {mainViewport.addChildView(clientZoneView);bounds();clientZoneView.webContents.focus();}
