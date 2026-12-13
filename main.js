@@ -78,7 +78,7 @@ function stopNativeCode(tabId){
 }
 function stopAllNativeCode(){for(const id of [...nativeCodeHosts.keys()])stopNativeCode(id);nativeCodeLaunchQueue.length=0;}
 
-const {snapshot,stageRestore,applyPending,verifyBackup}=require('./recovery');
+const {snapshot,prepareRestore,registerRecoverySettings,applyPending,verifyBackup}=require('./recovery');
 // Development must not share Chromium storage or the single-instance lock with an
 // installed Hexora release. Preserve the installed profile path for existing users.
 const profileName=isDevelopment?'hexora-workspace-dev':'hexora-workspace';
@@ -1421,17 +1421,7 @@ if(hasSingleInstanceLock)app.whenReady().then(()=>{
    request.on('error',reject);request.end(payload);
   });
  });
- const restoreSettingsPath=path.join(dataDir,'hexora-restore-settings.json');
- ipcMain.on('recovery:pending-settings',event=>{
-  event.returnValue=null;
-  if(event.sender!==win.webContents)return;
-  try{const settings=JSON.parse(fs.readFileSync(restoreSettingsPath,'utf8'));if(settings.version===1&&settings.storage)event.returnValue=settings;}catch{}
- });
- ipcMain.on('recovery:ack-settings',event=>{
-  event.returnValue=false;
-  if(event.sender!==win.webContents)return;
-  fs.rmSync(restoreSettingsPath,{force:true});event.returnValue=true;
- });
+ registerRecoverySettings(ipcMain,win,store);
  ipcMain.handle('recovery:status',()=>({directory:recoveryDir,enabled:!!(recoveryDir&&recoveryPassword),lastBackup}));
  ipcMain.handle('recovery:configure',async(_e,password)=>{
   if(typeof password!=='string'||password.length<12)throw new Error('Enter a recovery password of at least 12 characters.');
@@ -1463,9 +1453,17 @@ if(hasSingleInstanceLock)app.whenReady().then(()=>{
  ipcMain.handle('recovery:restore',async(_e,password)=>{
   const file=await dialog.showOpenDialog(win,{title:'Select an encrypted Hexora backup',properties:['openFile'],filters:[{name:'Hexora encrypted backups',extensions:['hxb']}]});
   if(file.canceled||!file.filePaths[0])return{cancelled:true};
-  const result=stageRestore(file.filePaths[0],password,dataDir);
-  const confirmation=await dialog.showMessageBox(win,{type:'warning',buttons:['Cancel','Restart and restore'],defaultId:0,cancelId:0,title:'Replace workspace data?',message:'Restore '+result.tabs+' saved tabs?',detail:'The current database will be archived locally. The restored backup will replace it on restart. Browser login cookies are not included.'});
-  if(confirmation.response!==1){fs.rmSync(path.join(dataDir,'hexora-restore-pending.sqlite'),{force:true});fs.rmSync(path.join(dataDir,'hexora-restore-settings.json'),{force:true});return{cancelled:true};}
+  const restore=prepareRestore(file.filePaths[0],password,dataDir);
+  const {workspaces,favorites,tabs}=restore.summary;
+  const confirmation=await dialog.showMessageBox(recoveryWindow||win,{
+   type:'warning',buttons:['Cancel','Restart and restore'],defaultId:0,cancelId:0,
+   title:'Replace workspace data?',
+   message:'Replace the sidebar with '+workspaces.length+' workspaces and restore '+tabs+' tabs?',
+   detail:workspaces.join(' • ')+'\n\nStarred clients ('+favorites.length+') '+favorites.join(', ')+
+    '\n\nWorkspaces absent from this backup will be removed. The current tab database will be archived locally. Browser login cookies are excluded.'
+  });
+  if(confirmation.response!==1)return{cancelled:true};
+  restore.stage();
   app.relaunch();app.quit();return{restarting:true};
  });
  recoveryTimer=setInterval(()=>{if(recoveryPassword&&recoveryDir&&!recoveryBusy){backupNow().catch(err=>console.error('Hexora scheduled backup failed:',err));}},60*60*1000);
