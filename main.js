@@ -43,10 +43,13 @@ function nativeCodeCommand(message,tabId=activeId){
  try{proc.stdin.write(message+'\n',error=>{if(error&&error.code!=='EPIPE')console.error('[Native VS Code tab '+tabId+'] stdin:',error.message);});return true;}
  catch(error){console.error('[Native VS Code tab '+tabId+'] command failed:',error.message);return false;}
 }
+// Match the focus toolbar's CSS breakpoint and 53px single-row height.
+function workspaceHeaderHeight(width){return TOP_HEIGHT-(compactFrame&&width>=1100?42:0);}
 function nativeCodeBounds(tabId=activeId){
  if(!win||win.isDestroyed()||!nativeCodeHosts.get(tabId)?.ready)return;
  const [w,h]=win.getContentSize();
- nativeCodeCommand('RECT '+sidebarWidth+' '+(TOP_HEIGHT+MAIN_TITLEBAR_HEIGHT)+' '+Math.max(1,w-sidebarWidth)+' '+Math.max(1,h-TOP_HEIGHT-MAIN_TITLEBAR_HEIGHT),tabId);
+ const headerHeight=workspaceHeaderHeight(w);
+ nativeCodeCommand('RECT '+sidebarWidth+' '+(headerHeight+MAIN_TITLEBAR_HEIGHT)+' '+Math.max(1,w-sidebarWidth)+' '+Math.max(1,h-headerHeight-MAIN_TITLEBAR_HEIGHT),tabId);
 }
 let nativeCodeLifecycleTimer=null;
 function scheduleNativeCodeLifecycle(reason){
@@ -735,7 +738,7 @@ ipcMain.on('demo-alert:expand',event=>{
 function bounds(){
  if(!win||win.isDestroyed()||!mainViewport)return;
  const [w,h]=win.getContentSize();
- const headerHeight=clientZoneVisible?42:TOP_HEIGHT;
+ const headerHeight=clientZoneVisible?42:workspaceHeaderHeight(w);
  const visibleWidth=Math.max(0,w-sidebarWidth-((notificationsOpen||quickToastOpen)?412:0)),visibleHeight=Math.max(0,h-headerHeight-MAIN_TITLEBAR_HEIGHT);
  mainViewport.setBounds({x:sidebarWidth,y:headerHeight+MAIN_TITLEBAR_HEIGHT,width:visibleWidth,height:visibleHeight});
  if(tabLoadingOverlay)tabLoadingOverlay.setBounds({x:0,y:0,width:visibleWidth,height:visibleHeight});

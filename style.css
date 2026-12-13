@@ -1267,3 +1267,31 @@ body.hexora-compact-frame .top-main>.top>div:first-child{transform:none}
 #tab-workspace-submenu{position:fixed;right:auto;bottom:auto;width:max-content;min-width:min(200px,calc(100vw - 16px));box-sizing:border-box;overflow-x:hidden;overflow-y:auto;z-index:80}
 #tab-workspace-submenu .workspace-target{white-space:normal;overflow-wrap:anywhere}
 #tab-menu-move[aria-expanded="true"]{background:var(--hx-accent-soft,#393542)}
+
+/* Focus mode: one 53px toolbar row, with the original controls and stack rows.
+   Keep the normal two-row layout on narrow windows so actions remain reachable.
+   The 1100px breakpoint and 42px reduction match workspaceHeaderHeight(). */
+@media (min-width:1100px){
+ body.hexora-compact-frame:not(.client-zone-hub) .top-main{
+  display:grid;grid-template-columns:minmax(0,180px) minmax(0,1fr) auto;
+  grid-template-rows:53px auto;align-content:start;
+  height:calc(var(--hexora-rows-height,95px) - 42px)!important;
+  background:var(--hexora-frame-blue,#1c347f);
+ }
+ body.hexora-compact-frame:not(.client-zone-hub) .top-main>.top{display:contents}
+ body.hexora-compact-frame:not(.client-zone-hub) .top-main>.top>div:first-child{
+  grid-column:1;grid-row:1;align-self:center;padding-left:16px;padding-right:8px;color:#fff;
+ }
+ body.hexora-compact-frame:not(.client-zone-hub) .top-main>.tabsbar{
+  grid-column:2;grid-row:1;min-width:0;padding-left:16px;padding-right:8px;
+ }
+ body.hexora-compact-frame:not(.client-zone-hub) .top-main>.top>.actions{
+  grid-column:3;grid-row:1;align-self:center;padding-right:16px;position:relative;z-index:2;color:#fff;
+ }
+ body.hexora-compact-frame:not(.client-zone-hub) .top-main>.stack-rows{grid-column:1/-1;grid-row:2}
+ body.hexora-compact-frame:not(.client-zone-hub) .notifications-panel{top:68px}
+ :root[data-hexora-theme="white"] body.hexora-compact-frame:not(.client-zone-hub) .top-main{background:#fff}
+ :root[data-hexora-theme="white"] body.hexora-compact-frame:not(.client-zone-hub) .top-main>.top>div:first-child,
+ :root[data-hexora-theme="white"] body.hexora-compact-frame:not(.client-zone-hub) .top-main>.top>.actions{color:#202638}
+ :root[data-hexora-theme="obsidian"] body.hexora-compact-frame:not(.client-zone-hub) .top-main{background:#171a21}
+}
