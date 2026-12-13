@@ -3,7 +3,7 @@ const {app,BrowserWindow,WebContentsView,View,session,ipcMain,shell,dialog,clipb
 const {isPinterest,loginPreferences}=require('./pinterest-login');
 const path=require('node:path');
 const {screen}=require('electron');
-const {installMinimizeStrip}=require('./minimize-strip');
+const {createPageStrips}=require('./minimize-strip');
 const {TabStore}=require('./tab-store');
 const {workspaceLink,tabLink,parseDeepLink}=require('./deep-links');
 const {PasswordVault}=require('./password-vault');
@@ -115,7 +115,7 @@ function setDetachedSaved(id,present){const ids=new Set(savedDetachedIds());if(p
 let dualPopupHandler=null;
 let tabLoadingOverlay=null,tabLoadingFor=null,tabLoadingTimer=null;
 let clientZoneView=null,clientZoneVisible=false,demoAlertView=null;
-let mainViewport=null,win,store,activeId=null,sidebarWidth=324,live=new Map(),favicons=new Map(),loading=new Map(),stateTimer=null,modalVisible=false,notificationsOpen=false,quickToastOpen=false,recoveryPassword=null,recoveryDir=null,recoveryTimer=null,recoveryBusy=false,lastBackup=null;
+let pageStrips=null,mainViewport=null,win,store,activeId=null,sidebarWidth=324,live=new Map(),favicons=new Map(),loading=new Map(),stateTimer=null,modalVisible=false,notificationsOpen=false,quickToastOpen=false,recoveryPassword=null,recoveryDir=null,recoveryTimer=null,recoveryBusy=false,lastBackup=null;
 const extensionPartition='persist:hexora-chatgpt';
 let deepLinkReady=false;
 const pendingDeepLinks=[];
@@ -494,7 +494,7 @@ function wire(t){
   const route=target.pathname+' '+target.search+' '+(frameName||'');
   if(/(^|\.)(accounts\.google\.com|login\.microsoftonline\.com|appleid\.apple\.com|paypal\.com|stripe\.com|checkout\.square\.site)$/.test(host)||/oauth|authorize|sign[-_]?in|log[-_]?in|checkout|payment|sso|auth(?:entication)?(?:[\/_-]|$)/i.test(route))return;
   if(!popup.isDestroyed()){
-   if(process.platform==='win32')installMinimizeStrip(popup,()=>popup.getTitle());
+   pageStrips?.install(popup,()=>popup.getTitle());
    popup.maximize();
   }
  });
@@ -783,6 +783,7 @@ function bounds(){
  const headerHeight=clientZoneVisible?42:workspaceHeaderHeight(w);
  const visibleWidth=Math.max(0,w-sidebarWidth-((notificationsOpen||quickToastOpen)?412:0)),visibleHeight=Math.max(0,h-headerHeight-MAIN_TITLEBAR_HEIGHT);
  mainViewport.setBounds({x:sidebarWidth,y:headerHeight+MAIN_TITLEBAR_HEIGHT,width:visibleWidth,height:visibleHeight});
+ pageStrips?.layout();
  if(tabLoadingOverlay)tabLoadingOverlay.setBounds({x:0,y:0,width:visibleWidth,height:visibleHeight});
  if(clientZoneVisible&&clientZoneView)clientZoneView.setBounds({x:0,y:0,width:visibleWidth,height:visibleHeight});
  const view=live.get(activeId);
@@ -1100,7 +1101,7 @@ function detachTab(id){
  const popup=new BrowserWindow({x,y,width:w,height:h,minWidth:400,minHeight:300,title:'Hexora · '+(row.title||'ChatGPT'),icon:taskbar?.iconPath,backgroundColor:'#111215',autoHideMenuBar:true,webPreferences:{preload:path.join(__dirname,'preload.js'),contextIsolation:true,sandbox:true,nodeIntegration:false}});
  popup.hexoraTabId=id;
  safeApplyTaskbar(popup,taskbar);
- if(process.platform==='win32')installMinimizeStrip(popup,()=>store.get(popup.hexoraTabId)?.title);
+ pageStrips?.install(popup,()=>store.get(popup.hexoraTabId)?.title);
  popup.loadFile('detached.html',{query:{tab:String(id)}});
  popup.webContents.on('did-finish-load',()=>popup.webContents.send('detached:owner',{id:popup.hexoraTabId,title:store.get(popup.hexoraTabId)?.title||'ChatGPT'}));
  detached.set(id,popup);
@@ -1233,14 +1234,10 @@ if(hasSingleInstanceLock)app.whenReady().then(()=>{
  const restoredBounds=validMainBounds?{x:Math.max(displayBounds.x,Math.min(savedMainBounds.x,displayBounds.x+displayBounds.width-100)),y:Math.max(displayBounds.y,Math.min(savedMainBounds.y,displayBounds.y+displayBounds.height-80)),width:Math.min(savedMainBounds.width,displayBounds.width),height:Math.min(savedMainBounds.height,displayBounds.height)}:{width:1360,height:900};
  win=new BrowserWindow({...restoredBounds,minWidth:700,minHeight:400,title:isDevelopment?'Hexora Workspace [DEV]':'Hexora Workspace',icon:mainTaskbar?.iconPath,autoHideMenuBar:true,...(process.platform==='win32'?{frame:false}: {}),backgroundColor:'#111215',webPreferences:{preload:path.join(__dirname,'preload.js'),contextIsolation:true,sandbox:true,nodeIntegration:false}});
  if(process.platform==='win32'){
-  const minimizeToStrip=installMinimizeStrip(win,()=>{
-   const page=live.get(activeId)?.webContents;
-   return (page&&!page.isDestroyed()&&page.getTitle())||(activeId&&store.get(activeId)?.title);
-  });
   ipcMain.removeHandler('main-window:control');
   ipcMain.handle('main-window:control',(event,action)=>{
    if(event.sender!==win.webContents)return false;
-   if(action==='minimize')minimizeToStrip();
+   if(action==='minimize')win.minimize();
    else if(action==='maximize'){if(win.isMaximized())win.unmaximize();else win.maximize();}
    else if(action==='close')win.close();
    else return false;
@@ -1406,6 +1403,7 @@ if(hasSingleInstanceLock)app.whenReady().then(()=>{
   console.info('[Hexora DEV] Electron development build; app:',app.getAppPath(),'; profile:',app.getPath('userData'));
  }
  mainViewport=new View();mainViewport.setBackgroundColor('#00000000');win.contentView.addChildView(mainViewport);
+ if(process.platform==='win32')pageStrips=createPageStrips(win,mainViewport);
  require('./dev-companion-state').manageWindow('main',win);
  require('./email-app').register(win);
  require('./pc-tv').register(win);

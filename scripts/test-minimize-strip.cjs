@@ -1,7 +1,7 @@
 // Run with Electron. Uses real windows and records requests to the OS taskbar.
-const {app,BrowserWindow}=require('electron');
+const {app,BrowserWindow,View}=require('electron');
 const assert=require('node:assert/strict');
-const {installMinimizeStrip}=require('../minimize-strip');
+const {createPageStrips}=require('../minimize-strip');
 const delay=ms=>new Promise(resolve=>setTimeout(resolve,ms));
 async function until(check){
  for(let i=0;i<200;i++){if(check())return;await delay(25);}
@@ -13,16 +13,34 @@ app.whenReady().then(async()=>{
  const calls=[];
  const skip=first.setSkipTaskbar.bind(first);
  first.setSkipTaskbar=value=>{calls.push(value);skip(value);};
- const minimize=installMinimizeStrip(first,()=>'<Page & title>');
- installMinimizeStrip(second,()=>'Second');
- const lines=()=>BrowserWindow.getAllWindows().filter(w=>w!==first&&w!==second);
+ const main=new BrowserWindow({frame:false,show:true});
+ const viewport=new View();
+ main.contentView.addChildView(viewport);
+ viewport.setBounds({x:324,y:110,width:476,height:490});
+ const pages=createPageStrips(main,viewport);
+ pages.install(first,()=>'<Page & title>');
+ pages.install(second,()=>'Second');
+ const lines=()=>viewport.children;
+ const minimize=()=>first.emit('minimize');
+ main.emit('minimize');
+ assert.equal(lines().length,0);
+ assert.ok(main.isVisible());
  minimize();
  minimize();
  await until(()=>!first.isVisible());
  assert.deepEqual(calls,[true]);
  assert.equal(lines().length,1);
- const line=lines()[0];
- assert.ok(line.isVisible());
+ const line=lines()[0],contents=line.webContents;
+ assert.equal(BrowserWindow.getAllWindows().length,3);
+ assert.deepEqual(line.getBounds(),{x:0,y:458,width:156,height:28});
+ viewport.setBounds({x:58,y:110,width:742,height:390});
+ pages.layout();
+ assert.deepEqual(line.getBounds(),{x:0,y:358,width:156,height:28});
+ const tab=new View();
+ viewport.addChildView(tab);
+ pages.layout();
+ assert.equal(viewport.children.at(-1),line);
+ viewport.removeChildView(tab);
  assert.equal(await line.webContents.executeJavaScript('document.querySelector("span").textContent'),'<Page & title>');
  second.emit('minimize');
  await until(()=>!second.isVisible());
@@ -30,10 +48,10 @@ app.whenReady().then(async()=>{
  const [a,b]=lines().map(w=>w.getBounds());
  assert.ok(Math.abs(a.y-b.y)>=28||Math.abs(a.x-b.x)>=156);
  await line.webContents.executeJavaScript('document.querySelector("a").click()');
- await until(()=>first.isVisible()&&line.isDestroyed());
+ await until(()=>first.isVisible()&&contents.isDestroyed());
  assert.deepEqual(calls,[true,false]);
  assert.equal(second.isVisible(),false);
- lines()[0].destroy();
+ lines()[0].webContents.close();
  await until(()=>second.isVisible());
  minimize();
  await until(()=>!first.isVisible());
