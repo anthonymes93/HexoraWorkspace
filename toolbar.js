@@ -271,7 +271,7 @@ window.hexora.onClientSelected(({workspace,name})=>{
  activeWorkspace=workspace;clientWorkspaceNames.set(workspace,name||'Client');localStorage.setItem('hexora:client-workspace-names',JSON.stringify(Object.fromEntries(clientWorkspaceNames)));offset=0;save();refresh();
 });
 
-if(activeWorkspace==='client-work-area')action('switch-workspace','client-work-area').catch(console.error);
+action('switch-workspace',activeWorkspace).catch(console.error);
 async function refresh(){
  if(tabPointer?.moving)return;
  if(refreshing){refreshPending=true;return;}refreshing=true;
@@ -279,7 +279,13 @@ async function refresh(){
  catch(e){console.error('Could not read saved tabs',e);}
  finally{refreshing=false;if(refreshPending){refreshPending=false;refresh();}}
 }
+const idleQuotes=['Make room for what matters.','Clarity begins with a little space.','Build with intention.','Small steps create lasting momentum.','Focus is a choice, not a coincidence.'];
+let idleQuoteIndex=0;
 function render(p){
+ const idle=$('workspace-idle');
+ const visible=p.emptyWorkspace===activeWorkspace&&activeWorkspace!=='client-work-area';
+ if(visible&&idle.hidden){$('workspace-idle-quote').textContent=idleQuotes[idleQuoteIndex++%idleQuotes.length];}
+ idle.hidden=!visible;
  if(!frameCompact&&!sidebarWasAnimating&&activeWorkspace!=='client-work-area'&&p.active&&p.activeId&&p.activePanelMode){const desired=p.activePanelMode==='wide';if(sidebarOpen!==desired){sidebarOpen=desired;updateSidebar(false);}}
  const workspace=workspaces.find(w=>w.id===activeWorkspace)||{id:activeWorkspace,name:clientWorkspaceNames.get(activeWorkspace)||'Client Workspace',emoji:'▦'};
  $('current-workspace').textContent=workspace.emoji+'  '+workspace.name;
