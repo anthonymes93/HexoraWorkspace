@@ -8,7 +8,10 @@ if(restoredWorkspaceSettings){
   const value=restoredWorkspaceSettings.storage[key];
   if(typeof value==='string')localStorage.setItem(key,value);else localStorage.removeItem(key);
  }
- window.hexora.recovery.ackSettings();
+ if(!recoveryStorageKeys.every(key=>localStorage.getItem(key)===(restoredWorkspaceSettings.storage[key]??null))||
+    !window.hexora.recovery.ackSettings()){
+  alert('Workspace restore was not confirmed. Restart Hexora to retry.');
+ }
 }
 $('demo-alert-rail')?.addEventListener('click',()=>window.hexora.action('demo-alert:open').catch(console.error));
 $('dock-settings-rail')?.addEventListener('click',()=>window.hexora.action('dock-settings:open').catch(console.error));
@@ -271,10 +274,10 @@ function renderQuickJumps(){
  add.onclick=()=>showQuickJumpEditor().catch(err=>alert('Quick Jump: '+err.message));
  host.append(add);
 }
-try{const s=JSON.parse(localStorage.getItem('hexora-workspace-settings')||'{}');if(s.workspaces?.length){const saved=s.workspaces.filter(w=>w&&typeof w.id==='string');for(const w of saved){if(w.id==='client-work-area'&&w.name==='Client Work Area')w.name='Client Work Zone';}workspaces.splice(0,workspaces.length,...saved);}if(s.selected)activeWorkspace=s.selected;if(s.sidebarOpen===false)sidebarOpen=false;}catch{}
+try{const s=JSON.parse(localStorage.getItem('hexora-workspace-settings')||'{}');if(s.workspaces?.length){const saved=s.workspaces.filter(w=>w&&typeof w.id==='string');workspaces.splice(0,workspaces.length,...saved);}if(s.selected)activeWorkspace=s.selected;if(s.sidebarOpen===false)sidebarOpen=false;}catch{}
 const save=()=>localStorage.setItem('hexora-workspace-settings',JSON.stringify({workspaces,selected:activeWorkspace,sidebarOpen}));
 window.hexoraRecoverySnapshot=()=>{save();return {version:1,storage:Object.fromEntries(recoveryStorageKeys.map(key=>[key,localStorage.getItem(key)]))};};
-if(!workspaces.some(w=>w.id===activeWorkspace))activeWorkspace=workspaces[0].id;
+if(!workspaces.some(w=>w.id===activeWorkspace)&&!clientWorkspaceNames.has(activeWorkspace))activeWorkspace=workspaces[0].id;
 const action=(name,arg)=>window.hexora.action(name,arg);
 window.hexora.onClientSelected(({workspace,name})=>{
  if(!workspace?.startsWith('client:'))return;
