@@ -1,12 +1,6 @@
 'use strict';
 const {app,BrowserWindow,WebContentsView,View,session,ipcMain,shell,dialog,clipboard,safeStorage,Menu,Notification}=require('electron');
-// Experimental Chromium fallback for sites whose Google Identity Services FedCM
-// token retrieval fails inside Electron. Chromium flags are process-wide, so
-// this is opt-in and must be set before Electron creates any sessions.
-if(process.env.HEXORA_PINTEREST_FEDCM_FALLBACK==='1'){
- app.commandLine.appendSwitch('disable-features','FedCm');
- console.info('[Hexora OAuth] Experimental FedCM fallback enabled for this launch (all tabs).');
-}
+const {isPinterest,loginPreferences}=require('./pinterest-login');
 const path=require('node:path');
 const {screen}=require('electron');
 const {TabStore}=require('./tab-store');
@@ -377,7 +371,11 @@ function applyHexoraWebsiteScrollbars(wc){
   else wc.removeInsertedCSS(key).catch(()=>{});
  }).catch(error=>console.warn('[Hexora] Website scrollbar style unavailable:',error.message));
 }
-function wire(t){const view=new WebContentsView({webPreferences:{partition:'persist:hexora-chatgpt',preload:path.join(__dirname,'site-vault-preload.js'),sandbox:true,contextIsolation:true,nodeIntegration:false,webSecurity:true,javascript:true}});const wc=view.webContents;
+const pinterestViews=new WeakSet();
+function wire(t){
+ const view=new WebContentsView({webPreferences:{...loginPreferences(t.url),partition:'persist:hexora-chatgpt',preload:path.join(__dirname,'site-vault-preload.js'),sandbox:true,contextIsolation:true,nodeIntegration:false,webSecurity:true,javascript:true}});
+ if(isPinterest(t.url))pinterestViews.add(view);
+ const wc=view.webContents;
  wc.on('context-menu',(_event,params)=>{
   const candidate=params.linkURL||wc.getURL();
   const video=require('./pc-tv').safeVideoUrl(candidate);
@@ -468,50 +466,7 @@ function wire(t){const view=new WebContentsView({webPreferences:{partition:'pers
   wc.executeJavaScript(CHATGPT_DRAFT_GUARD.replace('__HEXORA_SAVED_DRAFT__',initial)).catch(err=>console.warn('Draft restore unavailable:',err.message));
  });
  wc.on('render-process-gone',()=>{loading.delete(t.id);emit();});
- // Targeted Pinterest OAuth diagnostics. No credentials, query strings, form
- // values, cookie data, or full URLs are written to the terminal.
- const pinterestPage=()=>{try{return /(^|\\.)pinterest\\.com$/i.test(new URL(wc.getURL()).hostname);}catch{return false;}};
- const pinterestLog=(kind,detail)=>{if(pinterestPage())console.info('[Pinterest OAuth]',kind,detail||'');};
- wc.on('console-message',(_event,detailsOrLevel,message)=>{
-  if(!pinterestPage())return;
-  const details=typeof detailsOrLevel==='object'?detailsOrLevel:{level:detailsOrLevel,message};
-  const level=details.level;
-  const raw=String(details.message||message||'');
-  if(raw.includes('[Hexora Pinterest OAuth] Google sign-in control clicked')){
-   pinterestLog('Google sign-in click captured');return;
-  }
-  if(level!=='error'&&level!=='warning'&&level!==2&&level!==3)return;
-  // Report error category only; third-party scripts may include sensitive URLs.
-  const category=/content.security.policy|csp/i.test(raw)?'CSP':
-   /cross.origin|cors/i.test(raw)?'CORS':
-   /fedcm|identity.credential/i.test(raw)?'FedCM':
-   /popup|window.open/i.test(raw)?'popup':
-   /blocked|denied|refused/i.test(raw)?'blocked':
-   /uncaught|typeerror|referenceerror/i.test(raw)?'JavaScript exception':'other';
-  pinterestLog('console '+String(level),category);
- });
- wc.on('did-create-window',(popup,details)=>{
-  pinterestLog('popup created',(()=>{try{return new URL(details.url).hostname;}catch{return 'unknown';}})());
- });
- wc.on('did-finish-load',()=>{
-  if(!pinterestPage())return;
-  pinterestLog('page loaded','diagnostics active');
-  // Capture only clicks on Google sign-in controls, never form inputs.
-  void wc.executeJavaScript(`(()=>{
-   if(window.__hexoraPinterestOAuthProbe)return;
-   window.__hexoraPinterestOAuthProbe=true;
-   document.addEventListener('click',event=>{
-    const element=event.target?.closest?.('button,a,[role="button"]');
-    if(!element)return;
-    const label=(element.innerText||element.getAttribute('aria-label')||'').trim().slice(0,100);
-    if(!/continue with google|sign in with google|log in with google/i.test(label))return;
-    console.info('[Hexora Pinterest OAuth] Google sign-in control clicked');
-   },true);
-  })()`,true).catch(()=>{});
- });
  wc.setWindowOpenHandler(({url,frameName})=>{
-  if(pinterestPage())pinterestLog('window.open requested',(()=>{try{return new URL(url).hostname;}catch{return 'unknown';}})());
-
   if(!/^https:\/\//.test(url))return {action:'deny'};
   if(/^hexora-dual-pair-/.test(frameName||'')){
    return dualPopupHandler?.({opener:wc,url,frameName})||{action:'deny'};
@@ -1095,7 +1050,7 @@ function detachTab(id){
  detached.set(id,popup);
  setDetachedSaved(id,true);
  popup.contentView.addChildView(view);
- const layout=()=>{if(!popup.isDestroyed()){const [cw,ch]=popup.getContentSize();view.setBounds({x:0,y:DETACHED_HEADER,width:cw,height:Math.max(0,ch-DETACHED_HEADER)});}};
+ const layout=()=>{if(!popup.isDestroyed()){const [cw,ch]=popup.getContentSize();live.get(popup.hexoraTabId)?.setBounds({x:0,y:DETACHED_HEADER,width:cw,height:Math.max(0,ch-DETACHED_HEADER)});}};
  const saveWindow=()=>{if(!popup.isDestroyed())store.setMeta('windowBounds:'+popup.hexoraTabId,JSON.stringify(popup.getBounds()));};
  popup.on('resize',()=>{layout();saveWindow();});
  popup.on('move',saveWindow);
@@ -1836,7 +1791,21 @@ if(hasSingleInstanceLock)app.whenReady().then(()=>{
    }
    const t=toModel(row);t.url=url;t.title=title;store.save(t);
    const view=live.get(id);
-   if(view){view.webContents.loadURL(url).catch(err=>console.error('Could not open website',err));}
+   // A newly created tab already started its first load in wire().
+   if(view&&!arg?.newTab){
+    if(pinterestViews.has(view)!==isPinterest(url)){
+     const popup=detached.get(id);
+     const previousBounds=view.getBounds();
+     discard(id);
+     if(popup&&!popup.isDestroyed()){
+      const replacement=wire(t);
+      live.set(id,replacement);
+      popup.contentView.addChildView(replacement);
+      replacement.setBounds(previousBounds);
+     }
+     // activate() below recreates an attached view with the new preferences.
+    }else view.webContents.loadURL(url).catch(err=>console.error('Could not open website',err));
+   }
    if(!arg?.newTab)activate(id);
    emit();return id;
   }
