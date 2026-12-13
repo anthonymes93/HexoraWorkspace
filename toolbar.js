@@ -36,16 +36,22 @@ document.querySelector('.frame-top-edge')?.addEventListener('pointerdown',event=
 document.addEventListener('pointermove',event=>{
  if(event.pointerType==='touch')return;
  const now=performance.now();
+ // Ignore drags, the permanent rail and the window controls.
+ if(event.buttons||event.clientX<=58||event.clientX>=window.innerWidth-132){
+  lastFramePointer=null;
+  frameFlickDistance=0;frameFlickStartedAt=0;
+  return;
+ }
  const previous=lastFramePointer;
  lastFramePointer={x:event.clientX,y:event.clientY,time:now};
- if(!previous)return;
- // The permanent left rail is never a gesture trigger.
- if(event.clientX<=58){frameFlickDistance=0;frameFlickStartedAt=0;return;}
- // Moving away from the top edge immediately rearms the next flick.
- if(event.clientY>=72){
+ // The compact header ends at y=69. Below it the embedded page owns
+ // pointer events. Rearm inside the header, even on the first sample.
+ if(!frameFlickReady&&event.clientY>=24){
   frameFlickReady=true;
-  if(event.clientY>=180){frameFlickDistance=0;frameFlickStartedAt=0;}
+  frameFlickDistance=0;frameFlickStartedAt=0;
+  return;
  }
+ if(!previous||!frameFlickReady)return;
  const dt=now-previous.time;
  if(dt<=0||dt>240){
   frameFlickDistance=0;frameFlickStartedAt=0;
@@ -54,7 +60,7 @@ document.addEventListener('pointermove',event=>{
  const dy=previous.y-event.clientY;
  // Track upward motion over multiple pointer samples, even on high-DPI mice.
  if(dy>0&&event.clientY<190&&Math.abs(event.clientX-previous.x)<125){
-  if(!frameFlickStartedAt)frameFlickStartedAt=now;
+  if(!frameFlickStartedAt)frameFlickStartedAt=previous.time;
   frameFlickDistance+=dy;
  }else if(dy< -5){
   frameFlickDistance=0;frameFlickStartedAt=0;
@@ -65,8 +71,6 @@ document.addEventListener('pointermove',event=>{
  // pointer events. Hover alone has no upward distance and never triggers.
  if(frameFlickReady&&event.clientY<=5&&frameFlickDistance>=20&&
     duration<=380&&(speed>=0.12||frameFlickDistance>=42)){
-  frameFlickDistance=0;frameFlickStartedAt=0;
-  frameFlickReady=false;
   toggleFrameFromEdge();
  }
 },{passive:true});
