@@ -1295,3 +1295,6 @@ body.hexora-compact-frame .top-main>.top>div:first-child{transform:none}
  :root[data-hexora-theme="white"] body.hexora-compact-frame:not(.client-zone-hub) .top-main>.top>.actions{color:#202638}
  :root[data-hexora-theme="obsidian"] body.hexora-compact-frame:not(.client-zone-hub) .top-main{background:#171a21}
 }
+
+/* Keep the focus gesture hit target outside the draggable titlebar region. */
+.main-titlebar-drag>.frame-top-edge{height:6px;left:58px;right:132px;z-index:121;-webkit-app-region:no-drag;pointer-events:auto;touch-action:none}
