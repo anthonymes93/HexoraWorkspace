@@ -1,10 +1,10 @@
 // Run with Electron. Uses real windows and records requests to the OS taskbar.
-const {app,BrowserWindow,View}=require('electron');
+const {app,BrowserWindow,WebContentsView,View}=require('electron');
 const assert=require('node:assert/strict');
 const {createPageStrips}=require('../minimize-strip');
 const delay=ms=>new Promise(resolve=>setTimeout(resolve,ms));
 async function until(check){
- for(let i=0;i<200;i++){if(check())return;await delay(25);}
+ for(let i=0;i<200;i++){if(await check())return;await delay(25);}
  throw Error('Timed out waiting for '+check);
 }
 app.whenReady().then(async()=>{
@@ -17,10 +17,15 @@ app.whenReady().then(async()=>{
  const viewport=new View();
  main.contentView.addChildView(viewport);
  viewport.setBounds({x:324,y:110,width:476,height:490});
- const pages=createPageStrips(main,viewport);
- pages.install(first,()=>'<Page & title>');
- pages.install(second,()=>'Second');
- const lines=()=>viewport.children;
+ const page=new WebContentsView();
+ viewport.addChildView(page);
+ page.setBounds({x:0,y:0,width:742,height:390});
+ await page.webContents.loadURL('data:text/html,'+encodeURIComponent('<style>body{margin:0;height:1200px;background:linear-gradient(to right,white 156px,black 156px)}div{margin-top:400px;height:800px;background:linear-gradient(to right,navy 156px,yellow 156px)}</style><div></div>'));
+ let active=1;
+ const pages=createPageStrips(main,viewport,()=>active,()=>page.webContents,()=>true);
+ pages.install(first,1,()=>'<Page & title>');
+ pages.install(second,1,()=>'Second');
+ const lines=()=>viewport.children.filter(v=>v!==page);
  const minimize=()=>first.emit('minimize');
  main.emit('minimize');
  assert.equal(lines().length,0);
@@ -42,11 +47,23 @@ app.whenReady().then(async()=>{
  assert.equal(viewport.children.at(-1),line);
  viewport.removeChildView(tab);
  assert.equal(await line.webContents.executeJavaScript('document.querySelector("span").textContent'),'<Page & title>');
+ active=2;
+ pages.layout();
+ assert.equal(lines().length,0);
  second.emit('minimize');
  await until(()=>!second.isVisible());
+ assert.equal(lines().length,0);
+ active=1;
+ pages.layout();
  assert.equal(lines().length,2);
  const [a,b]=lines().map(w=>w.getBounds());
- assert.ok(Math.abs(a.y-b.y)>=28||Math.abs(a.x-b.x)>=156);
+ assert.equal(a.y,b.y);
+ assert.equal(a.x+a.width,b.x);
+ const colors=async()=>Promise.all(lines().map(v=>v.webContents.executeJavaScript('document.body.style.color')));
+ await until(async()=>String(await colors())==='black,white');
+ await page.webContents.executeJavaScript('window.scrollTo(0,450)');
+ await until(async()=>String(await colors())==='white,black');
+ for(const v of lines())assert.ok(await v.webContents.executeJavaScript('getComputedStyle(document.querySelector("span")).color===getComputedStyle(document.querySelector("i")).backgroundColor'));
  await line.webContents.executeJavaScript('document.querySelector("a").click()');
  await until(()=>first.isVisible()&&contents.isDestroyed());
  assert.deepEqual(calls,[true,false]);
@@ -57,6 +74,12 @@ app.whenReady().then(async()=>{
  await until(()=>!first.isVisible());
  first.show();
  await until(()=>lines().length===0);
+ minimize();
+ await until(()=>!first.isVisible());
+ active=2;pages.layout();
+ pages.release(1);
+ await until(()=>first.isVisible());
+ active=1;pages.layout();
  minimize();
  await until(()=>!first.isVisible());
  first.destroy();
