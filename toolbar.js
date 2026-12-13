@@ -1,6 +1,15 @@
 // Window controls are restricted to the main Hexora window by the main-process IPC handler.
 document.querySelectorAll('[data-window-action]').forEach(button=>button.addEventListener('click',()=>window.hexora.windowControl(button.dataset.windowAction)));
 const $=id=>document.getElementById(id);
+const recoveryStorageKeys=["hexora-workspace-settings","hexora:client-workspace-names","hexora:client-favorites:v1","hexora-sidebar-workspace-order","hexora-conversations-collapsed","hexora-quick-jumps"];
+const restoredWorkspaceSettings=window.hexora.recovery.pendingSettings();
+if(restoredWorkspaceSettings){
+ for(const key of recoveryStorageKeys){
+  const value=restoredWorkspaceSettings.storage[key];
+  if(typeof value==='string')localStorage.setItem(key,value);else localStorage.removeItem(key);
+ }
+ window.hexora.recovery.ackSettings();
+}
 $('demo-alert-rail')?.addEventListener('click',()=>window.hexora.action('demo-alert:open').catch(console.error));
 $('dock-settings-rail')?.addEventListener('click',()=>window.hexora.action('dock-settings:open').catch(console.error));
 /* A fast upward flick into the screen's top edge enters focus mode.
@@ -262,8 +271,9 @@ function renderQuickJumps(){
  add.onclick=()=>showQuickJumpEditor().catch(err=>alert('Quick Jump: '+err.message));
  host.append(add);
 }
-try{const s=JSON.parse(localStorage.getItem('hexora-workspace-settings')||'{}');if(s.workspaces?.length){const saved=s.workspaces.filter(w=>w&&typeof w.id==='string');for(const w of saved){if(w.id==='client-work-area'&&w.name==='Client Work Area')w.name='Client Work Zone';}const additions=workspaces.filter(w=>!saved.some(existing=>existing.id===w.id));workspaces.splice(0,workspaces.length,...saved,...additions);}if(s.selected)activeWorkspace=s.selected;if(s.sidebarOpen===false)sidebarOpen=false;}catch{}
+try{const s=JSON.parse(localStorage.getItem('hexora-workspace-settings')||'{}');if(s.workspaces?.length){const saved=s.workspaces.filter(w=>w&&typeof w.id==='string');for(const w of saved){if(w.id==='client-work-area'&&w.name==='Client Work Area')w.name='Client Work Zone';}workspaces.splice(0,workspaces.length,...saved);}if(s.selected)activeWorkspace=s.selected;if(s.sidebarOpen===false)sidebarOpen=false;}catch{}
 const save=()=>localStorage.setItem('hexora-workspace-settings',JSON.stringify({workspaces,selected:activeWorkspace,sidebarOpen}));
+window.hexoraRecoverySnapshot=()=>{save();return {version:1,storage:Object.fromEntries(recoveryStorageKeys.map(key=>[key,localStorage.getItem(key)]))};};
 if(!workspaces.some(w=>w.id===activeWorkspace))activeWorkspace=workspaces[0].id;
 const action=(name,arg)=>window.hexora.action(name,arg);
 window.hexora.onClientSelected(({workspace,name})=>{
@@ -291,8 +301,7 @@ function render(p){
  $('current-workspace').textContent=workspace.emoji+'  '+workspace.name;
  document.body.classList.toggle('client-zone-hub',activeWorkspace==='client-work-area');
  renderClientFavorites();
- // Ensure the experimental entry is visible even if an older saved workspace list was restored.
- if(!workspaces.some(w=>w.id==='dual'))workspaces.push({id:'dual',name:'Dual Workspace (Test)',emoji:'◫'});
+
  const container=$('workspaces');container.replaceChildren();
  $('client-work-area').replaceChildren();
 
