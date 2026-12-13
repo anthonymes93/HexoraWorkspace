@@ -1238,6 +1238,31 @@ if(hasSingleInstanceLock)app.whenReady().then(()=>{
    return true;
   });
  }
+ // A tiny independent desktop strip restores the minimized main window.
+ if(process.platform==='win32'){
+  let strip=null;
+  const removeStrip=()=>{const old=strip;strip=null;if(old&&!old.isDestroyed())old.destroy();};
+  win.on('minimize',()=>{
+   removeStrip();
+   const owner=win,area=screen.getDisplayMatching(owner.getBounds()).workArea;
+   const title=String(live.get(activeId)?.webContents.getTitle()||store.get(activeId)?.title||'Hexora').slice(0,200);
+   const escape=value=>value.replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+   const label=escape(title);
+   const popup=new BrowserWindow({x:area.x+8,y:area.y+area.height-32,width:156,height:28,frame:false,transparent:true,alwaysOnTop:true,skipTaskbar:true,resizable:false,movable:false,show:false,webPreferences:{sandbox:true,contextIsolation:true,nodeIntegration:false}});
+   strip=popup;
+   const html='<!doctype html><meta charset="utf-8"><style>body{margin:0}a{box-sizing:border-box;display:block;width:100%;height:28px;padding:5px 6px;color:#a1b2c9;font:8px Segoe UI,sans-serif;text-decoration:none;opacity:.72}a:hover,a:focus{opacity:1;color:#dceaff}span{display:block;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}i{display:block;margin-top:3px;height:3px;width:100%;border-radius:2px;background:#829fc4}</style><a href="https://hexora.invalid/restore" title="'+label+'"><span>'+label+'</span><i></i></a>';
+   popup.webContents.on('will-navigate',(event,url)=>{
+    event.preventDefault();
+    if(url==='https://hexora.invalid/restore'&&!owner.isDestroyed()){owner.restore();owner.focus();removeStrip();}
+   });
+   popup.webContents.setWindowOpenHandler(()=>({action:'deny'}));
+   popup.once('ready-to-show',()=>{if(strip===popup&&!owner.isDestroyed()&&owner.isMinimized())popup.showInactive();else if(!popup.isDestroyed())popup.destroy();});
+   popup.loadURL('data:text/html;charset=utf-8,'+encodeURIComponent(html)).catch(()=>{if(strip===popup)removeStrip();});
+  });
+  win.on('restore',removeStrip);
+  win.on('closed',removeStrip);
+  app.once('before-quit',removeStrip);
+ }
  // Persist normal window geometry, not maximized/fullscreen dimensions.
  let saveMainGeometryTimer=null;
  const saveMainGeometry=()=>{
