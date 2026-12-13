@@ -485,6 +485,15 @@ function wire(t){
   }
   return {action:'allow',overrideBrowserWindowOptions:{width:540,height:750,autoHideMenuBar:true,webPreferences:{partition:'persist:hexora-chatgpt',sandbox:true,contextIsolation:true,nodeIntegration:false,webSecurity:true}}};
  });
+ // Keep OAuth and payment dialogs at their requested size; maximize ordinary pages.
+ wc.on('did-create-window',(popup,{url,frameName})=>{
+  if(/^hexora-dual-pair-/.test(frameName||''))return;
+  let target;try{target=new URL(url);}catch{return;}
+  const host=target.hostname.toLowerCase();
+  const route=target.pathname+' '+target.search+' '+(frameName||'');
+  if(/(^|\.)(accounts\.google\.com|login\.microsoftonline\.com|appleid\.apple\.com|paypal\.com|stripe\.com|checkout\.square\.site)$/.test(host)||/oauth|authorize|sign[-_]?in|log[-_]?in|checkout|payment|sso|auth(?:entication)?(?:[\/_-]|$)/i.test(route))return;
+  if(!popup.isDestroyed())popup.maximize();
+ });
  wc.loadURL(safeUrl(t.url)).catch(err=>console.error('Tab load error',err));
  return view;
 }
