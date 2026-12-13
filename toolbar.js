@@ -271,11 +271,11 @@ window.hexora.onClientSelected(({workspace,name})=>{
  activeWorkspace=workspace;clientWorkspaceNames.set(workspace,name||'Client');localStorage.setItem('hexora:client-workspace-names',JSON.stringify(Object.fromEntries(clientWorkspaceNames)));offset=0;save();refresh();
 });
 
-action('switch-workspace',activeWorkspace).catch(console.error);
+if(activeWorkspace==='client-work-area')action('switch-workspace','client-work-area').catch(console.error);
 async function refresh(){
  if(tabPointer?.moving)return;
  if(refreshing){refreshPending=true;return;}refreshing=true;
- try{const p=await window.hexora.page(activeWorkspace,offset);if(!p)return;currentPage=p;render(p);}
+ try{const p=await window.hexora.page(activeWorkspace,offset);if(!p)return;if(p.emptyWorkspace&&p.emptyWorkspace!==activeWorkspace&&!p.active&&offset===0&&currentPage===null){activeWorkspace=p.emptyWorkspace;save();refreshPending=true;return;}currentPage=p;render(p);}
  catch(e){console.error('Could not read saved tabs',e);}
  finally{refreshing=false;if(refreshPending){refreshPending=false;refresh();}}
 }
