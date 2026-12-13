@@ -18,6 +18,21 @@ function setCompactFrame(next){
 }
 let lastFramePointer=null,frameFlickReady=true;
 let frameFlickDistance=0,frameFlickStartedAt=0;
+let lastEdgeToggle=-Infinity;
+function toggleFrameFromEdge(){
+ const now=performance.now();
+ if(now-lastEdgeToggle<350)return;
+ lastEdgeToggle=now;
+ frameFlickDistance=0;frameFlickStartedAt=0;
+ frameFlickReady=false;
+ setCompactFrame(!frameCompact);
+}
+// A literal click/tap on the non-draggable top strip also toggles focus.
+document.querySelector('.frame-top-edge')?.addEventListener('pointerdown',event=>{
+ if(event.button!==0)return;
+ event.preventDefault();
+ toggleFrameFromEdge();
+});
 document.addEventListener('pointermove',event=>{
  if(event.pointerType==='touch')return;
  const now=performance.now();
@@ -48,11 +63,11 @@ document.addEventListener('pointermove',event=>{
  const speed=duration>0?frameFlickDistance/duration:0;
  // Detect before entering Electron's draggable titlebar, which can swallow
  // pointer events. Hover alone has no upward distance and never triggers.
- if(frameFlickReady&&event.clientY<=2&&frameFlickDistance>=20&&
+ if(frameFlickReady&&event.clientY<=5&&frameFlickDistance>=20&&
     duration<=380&&(speed>=0.12||frameFlickDistance>=42)){
   frameFlickDistance=0;frameFlickStartedAt=0;
   frameFlickReady=false;
-  setCompactFrame(!frameCompact);
+  toggleFrameFromEdge();
  }
 },{passive:true});
 // The development marker is driven by the Electron main process, not local storage.
