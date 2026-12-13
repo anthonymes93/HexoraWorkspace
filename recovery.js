@@ -24,7 +24,13 @@ function verifyDb(file){
   return db.prepare('SELECT COUNT(*) AS n FROM tabs').get().n;
  }finally{db.close();}
 }
+function validateWorkspaceSettings(settings){
+ if(settings?.version!==1||!settings.storage||typeof settings.storage['hexora-workspace-settings']!=='string')throw new Error('This backup lacks complete workspace settings. Create a fresh backup with the updated Hexora.');
+ const config=JSON.parse(settings.storage['hexora-workspace-settings']);
+ if(!Array.isArray(config.workspaces)||!config.workspaces.length||config.workspaces.some(w=>!w||typeof w.id!=='string'||typeof w.name!=='string')||new Set(config.workspaces.map(w=>w.id)).size!==config.workspaces.length)throw new Error('Invalid workspace configuration.');
+}
 function snapshot(store,directory,password,settings){
+ validateWorkspaceSettings(settings);
  if(typeof password!=='string'||password.length<12)throw new Error('Use a recovery password of at least 12 characters.');
  fs.mkdirSync(directory,{recursive:true});
  const tmp=path.join(os.tmpdir(),'hexora-snapshot-'+crypto.randomUUID()+'.sqlite');
@@ -78,6 +84,7 @@ function stageRestore(file,password,dataDir){
  const data=decrypt(fs.readFileSync(file),password);if(data.length<4)throw new Error('Invalid backup data.');
  const size=data.readUInt32BE(0);if(size>2*1024*1024||size+4>=data.length)throw new Error('Invalid backup settings.');
  let settings;try{settings=JSON.parse(data.subarray(4,4+size).toString('utf8'));}catch{throw new Error('Invalid backup settings.');}
+ validateWorkspaceSettings(settings);
  const sqlite=data.subarray(4+size),stage=path.join(dataDir,'hexora-restore-pending.sqlite');
  fs.writeFileSync(stage+'.tmp',sqlite);try{verifyDb(stage+'.tmp');fs.renameSync(stage+'.tmp',stage);}catch(e){fs.rmSync(stage+'.tmp',{force:true});throw e;}
  fs.writeFileSync(path.join(dataDir,'hexora-restore-settings.json'),JSON.stringify(settings));
