@@ -494,7 +494,27 @@ function wire(t){
   if(/(^|\.)(accounts\.google\.com|login\.microsoftonline\.com|appleid\.apple\.com|paypal\.com|stripe\.com|checkout\.square\.site)$/.test(host)||/oauth|authorize|sign[-_]?in|log[-_]?in|checkout|payment|sso|auth(?:entication)?(?:[\/_-]|$)/i.test(route))return;
   if(!popup.isDestroyed())popup.maximize();
  });
- wc.loadURL(safeUrl(t.url)).catch(err=>console.error('Tab load error',err));
+ // Restore Chromium history when an inactive tab is recreated.
+ const historyKey='navigationHistory:'+t.id;
+ const saveHistory=()=>{
+  if(tabStoreClosing||quitting||wc.isDestroyed())return;
+  try{
+   const history=wc.navigationHistory,entries=history.getAllEntries(),index=history.getActiveIndex();
+   if(index>=0&&entries[index]?.url===wc.getURL()&&entries.every(e=>/^https?:\/\//.test(e.url))){
+    const start=Math.max(0,index-49),end=Math.min(entries.length,index+51);
+    store.setMeta(historyKey,JSON.stringify({entries:entries.slice(start,end),index:index-start}));
+   }
+  }catch(error){console.warn('Could not save tab history',error.message);}
+ };
+ wc.on('did-navigate',saveHistory);
+ wc.on('did-navigate-in-page',(_event,_url,isMainFrame)=>{if(isMainFrame)saveHistory();});
+ let savedHistory;
+ try{savedHistory=JSON.parse(store.getMeta(historyKey)||'null');}catch{}
+ const initialUrl=safeUrl(t.url);
+ const loadInitial=()=>wc.loadURL(initialUrl).catch(err=>console.error('Tab load error',err));
+ if(savedHistory?.entries?.[savedHistory.index]?.url===initialUrl&&savedHistory.entries.every(e=>/^https?:\/\//.test(e.url))){
+  wc.navigationHistory.restore({entries:savedHistory.entries,index:savedHistory.index}).catch(error=>{console.warn('Could not restore tab history',error.message);if(!wc.isDestroyed())loadInitial();});
+ }else loadInitial();
  return view;
 }
 function toModel(r){return{id:r.id,url:isCodeTab(r)?r.url:safeUrl(r.url),title:r.title||'ChatGPT',workspace:r.workspace||'web',pinned:!!r.pinned,muted:!!r.muted,lastActive:r.last_active??r.lastActive??Date.now(),ordinal:r.ordinal||r.id};}
@@ -1051,7 +1071,7 @@ function closeTab(id){id=Number(id);favicons.delete(id);const closing=store.get(
   try{clearSession(app.getPath('userData'),id);}catch(error){console.warn('Could not clear VS Code session',id,error.message);}
  }
  if(detached.has(id)){const popup=detached.get(id);setDetachedSaved(id,false);detached.delete(id);if(!popup.isDestroyed())popup.close();}
- discard(id);store.delete(id);if(activeId===id){activeId=null;const sameWorkspace=store.page(closing.workspace,0,50).find(t=>!detached.has(t.id));if(sameWorkspace)activate(sameWorkspace.id);else showEmptyWorkspace(closing.workspace);}emit();}
+ discard(id);store.db.prepare('DELETE FROM meta WHERE key=?').run('navigationHistory:'+id);store.delete(id);if(activeId===id){activeId=null;const sameWorkspace=store.page(closing.workspace,0,50).find(t=>!detached.has(t.id));if(sameWorkspace)activate(sameWorkspace.id);else showEmptyWorkspace(closing.workspace);}emit();}
 function sweep(){const now=Date.now();for(const id of Array.from(live.keys())){if(id===activeId)continue;const t=store.get(id),v=live.get(id);if(!t){discard(id);continue;}if(detached.has(id)||t.pinned||now-t.last_active<IDLE_MS||v.webContents.isLoading()||v.webContents.isCurrentlyAudible?.())continue;discard(id);}emit();}
 function detachTab(id){
  id=Number(id);const row=store.get(id);
