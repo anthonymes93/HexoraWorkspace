@@ -57,7 +57,7 @@ function createConnectedChats({createWindow,activeTab,tabExists,mainVisible,memo
   for(const e of ['did-start-navigation','did-navigate','did-navigate-in-page','did-start-loading','render-process-gone','before-input-event'])wc.on(e,()=>reset(r));
   r.maximizeOnShow=!visible&&r.maximized;
   if(visible&&r.maximized)w.maximize();
-  if(visible){w.setSkipTaskbar(false);focus?(w.show(),w.focus()):w.showInactive();}
+  if(visible){w.setSkipTaskbar(r.tabId!==null);focus?(w.show(),w.focus()):w.showInactive();}
   else{w.setSkipTaskbar(true);w.hide();}
   w.loadURL(r.url).then(()=>{
    if(r.window!==w||r.scroll===null||wc.isDestroyed())return;
@@ -82,7 +82,7 @@ function createConnectedChats({createWindow,activeTab,tabExists,mainVisible,memo
    if(show||r.keepLoaded)open(r,show);
   }else if(show&&r.state!=='visible'){
    reset(r);r.state='visible';r.hiddenSince=null;
-   r.window.setSkipTaskbar(false);r.window.showInactive();
+   r.window.setSkipTaskbar(r.tabId!==null);r.window.showInactive();
    if(r.maximizeOnShow){r.maximizeOnShow=false;r.window.maximize();}
   }else if(!show&&r.state==='visible'){
    reset(r);r.state='warm';r.hiddenSince=now();
