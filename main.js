@@ -411,6 +411,9 @@ function wire(t){
   }
   if(items.length)Menu.buildFromTemplate(items).popup({window:detached.get(t.id)||win});
  });
+ if(isDevelopment)wc.on('console-message',event=>{
+  if(isPinterest(wc.getURL())&&/^\[Hexora Pinterest\] (Document loaded: (navigate|reload|back_forward|undefined)|Stopped repeated automatic reload)$/.test(event.message))console.info(event.message);
+ });
  wc.setAudioMuted(!!t.muted);
  if(chromeMode(t.id))wc.setUserAgent(chromeUserAgent(wc));
  // Use a neutral white backing for transparent areas in third-party websites.
@@ -455,7 +458,9 @@ function wire(t){
   let saved;
   try{saved=JSON.parse(store.getMeta(scrollMetaKey)||'null');}catch{}
   const url=wc.getURL();
-  if(!saved||saved.url!==url||!Number.isFinite(saved.x)||!Number.isFinite(saved.y)){
+  // Pinterest virtualizes its feed. Replaying old pixel offsets can keep
+  // fetching new batches and moving the viewport underneath the user.
+  if(isPinterest(url)||!saved||saved.url!==url||!Number.isFinite(saved.x)||!Number.isFinite(saved.y)){
    lastScroll='';scrollReady=true;return;
   }
   lastScroll=JSON.stringify(saved);
