@@ -95,5 +95,15 @@ setInterval(check,1200);
   const url=img.currentSrc||img.src;
   if(!/^https:\/\/i\.pinimg\.com\//.test(url))return;
   event.preventDefault();event.stopImmediatePropagation();
-  ipcRenderer.send('pinterest:immersive-image',url);
+  const related=[];
+  const seen=new Set([url.replace(/\/\d+x[^/]*\//,'/size/')]);
+  for(const candidate of document.querySelectorAll('a[href*="/pin/"] img')){
+   if(candidate===img||candidate.naturalWidth<180||candidate.naturalHeight<180)continue;
+   const src=candidate.currentSrc||candidate.src;
+   if(!/^https:\/\/i\.pinimg\.com\//.test(src))continue;
+   const key=src.replace(/\/\d+x[^/]*\//,'/size/');
+   if(seen.has(key))continue;
+   seen.add(key);related.push(src);if(related.length>=100)break;
+  }
+  ipcRenderer.send('pinterest:immersive-image',{url,related});
  },true);
