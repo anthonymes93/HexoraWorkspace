@@ -79,7 +79,7 @@ function createPageStrips(main,viewport,activeTab,pageFor,canAnchor){
   for(const state of [...strips.values()])if(state.id===id)state.recover();
  }
 
- function install(owner,id,getTitle){
+ function install(owner,id,getTitle,keepOffTaskbar=()=>false){
   let strip=null;
   function clear(){
    if(!strip)return;
@@ -87,7 +87,7 @@ function createPageStrips(main,viewport,activeTab,pageFor,canAnchor){
    strip=null;
    strips.delete(old);
    if(!closed&&viewport.children.includes(old))viewport.removeChildView(old);
-   if(!owner.isDestroyed())owner.setSkipTaskbar(false);
+   if(!owner.isDestroyed())owner.setSkipTaskbar(keepOffTaskbar());
    if(old.webContents&&!old.webContents.isDestroyed())old.webContents.close();
    layout();
   }

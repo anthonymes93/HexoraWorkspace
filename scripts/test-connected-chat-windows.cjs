@@ -23,8 +23,8 @@ function fixture(){
 }
 test('warm switch preserves renderer, independent unaffected, main hide/restore',()=>{
  const f=fixture(),a=f.add(),b=f.add(null),[w,i]=f.windows;
- f.activate(2);assert.equal(w.visible,false);assert.equal(w.skip,true);assert.equal(i.visible,true);
- f.activate(1);assert.equal(w.visible,true);assert.equal(w.skip,false);assert.equal(w.loads,1);
+ f.activate(2);assert.equal(w.visible,false);assert.equal(w.skip,true);assert.equal(i.visible,true);assert.equal(i.skip,false);
+ f.activate(1);assert.equal(w.visible,true);assert.equal(w.skip,true);assert.equal(w.loads,1);
  f.main(false);assert.equal(w.visible,false);assert.equal(i.visible,true);
  f.main(true);assert.equal(w.visible,true);assert.equal(f.manager.snapshot()[0].id,a);
  assert.equal(f.manager.snapshot()[1].id,b);
@@ -33,7 +33,7 @@ test('user-minimized chat is not restored by tab switching; released tab preserv
  const f=fixture();f.add();const w=f.windows[0];w.visible=false;w.emit('minimize');
  f.activate(2);f.activate(1);assert.equal(w.visible,false);
  w.visible=true;w.emit('restore');assert.equal(f.manager.snapshot()[0].state,'visible');
- f.activate(2);f.manager.release(1);assert.equal(w.visible,true);assert.equal(f.manager.snapshot()[0].tabId,null);
+ f.activate(2);f.manager.release(1);assert.equal(w.visible,true);assert.equal(w.skip,false);assert.equal(f.manager.snapshot()[0].tabId,null);
  w.close();assert.equal(f.manager.snapshot().length,0);
 });
 test('100 connections, pressure, ten recent warm, protected draft and pin, cold restore',async()=>{

@@ -1092,9 +1092,9 @@ function createSecondaryChatWindow(record){
  const display=screen.getDisplayMatching(saved),area=display.workArea;
  const width=Math.min(saved.width,area.width),height=Math.min(saved.height,area.height);
  const x=Math.max(area.x,Math.min(saved.x,area.x+area.width-width)),y=Math.max(area.y,Math.min(saved.y,area.y+area.height-height));
- const popup=new BrowserWindow({x,y,width,height,show:false,title:'ChatGPT · Hexora',autoHideMenuBar:true,backgroundColor:'#111215',webPreferences:{partition:'persist:hexora-chatgpt',sandbox:true,contextIsolation:true,nodeIntegration:false,webSecurity:true}});
+ const popup=new BrowserWindow({x,y,width,height,show:false,skipTaskbar:record.tabId!==null,title:'ChatGPT · Hexora',autoHideMenuBar:true,backgroundColor:'#111215',webPreferences:{partition:'persist:hexora-chatgpt',sandbox:true,contextIsolation:true,nodeIntegration:false,webSecurity:true}});
  popup.webContents.setWindowOpenHandler(()=>({action:'deny'}));
- pageStrips?.install(popup,record.tabId??activeId,()=>popup.getTitle());
+ pageStrips?.install(popup,record.tabId??activeId,()=>popup.getTitle(),()=>record.tabId!==null);
  return popup;
 }
 
