@@ -628,7 +628,8 @@ $('new-tab-save-shortcut').onclick=()=>{
  items.unshift({title:parsed.hostname,url:parsed.href});
  try{localStorage.setItem(newTabCustomKey,JSON.stringify(items));newTabError.textContent='Shortcut saved.';renderNewTabCustomLinks();}catch{newTabError.textContent='Could not save shortcut.';}
 };
-for(const id of ['new','new-rail','new-sidebar','add-tab'])$(id).onclick=openNewTabLauncher;
+for(const id of ['new-rail','new-sidebar','add-tab'])$(id).onclick=openNewTabLauncher;
+$('new').onclick=()=>action('new-chat-window').catch(error=>alert('Could not open ChatGPT: '+error.message));
 $('new-tab-close').onclick=closeNewTabLauncher;
 newTabOverlay.onclick=e=>{if(e.target===newTabOverlay)closeNewTabLauncher();};
 $('new-tab-form').onsubmit=e=>{e.preventDefault();smartSubmitSelection();};
