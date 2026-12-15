@@ -599,7 +599,7 @@ function dockDisplayOrder(){
 }
 function openDockSettings(){
  if(dockSettingsWindow&&!dockSettingsWindow.isDestroyed()){dockSettingsWindow.show();dockSettingsWindow.focus();return true;}
- const popup=new BrowserWindow({width:430,height:520,minWidth:390,minHeight:400,title:'Hexora · Dock monitor order',backgroundColor:'#1c1a2b',autoHideMenuBar:true,
+ const popup=new BrowserWindow({width:430,height:520,minWidth:390,minHeight:400,title:'Hexora · Monitor Order',backgroundColor:'#1c1a2b',autoHideMenuBar:true,
   webPreferences:{sandbox:true,contextIsolation:true,nodeIntegration:false,preload:path.join(__dirname,'dock-monitor-settings-preload.js')}});
  dockSettingsWindow=popup;
  popup.on('closed',()=>{if(dockSettingsWindow===popup)dockSettingsWindow=null;});
@@ -1071,10 +1071,9 @@ function evict(){if(live.size<=MAX_LIVE)return;const candidates=Array.from(live.
  while(live.size>MAX_LIVE&&candidates.length)discard(candidates.shift());}
 function openSecondaryChat(){
  const source=screen.getDisplayMatching(win.getBounds());
- const center=d=>({x:d.bounds.x+d.bounds.width/2,y:d.bounds.y+d.bounds.height/2});
- const origin=center(source);
- const distance=d=>{const p=center(d);return (p.x-origin.x)**2+(p.y-origin.y)**2;};
- const target=screen.getAllDisplays().filter(d=>d.id!==source.id).sort((a,b)=>distance(a)-distance(b))[0]||screen.getPrimaryDisplay();
+ const ordered=dockDisplayOrder();
+ const index=ordered.findIndex(d=>d.id===source.id);
+ const target=ordered.length>1?ordered[(index+1)%ordered.length]:screen.getPrimaryDisplay();
  const area=target.workArea;
  const popup=new BrowserWindow({x:area.x,y:area.y,width:area.width,height:area.height,show:false,title:'ChatGPT · Hexora',autoHideMenuBar:true,backgroundColor:'#111215',webPreferences:{partition:'persist:hexora-chatgpt',sandbox:true,contextIsolation:true,nodeIntegration:false,webSecurity:true}});
  popup.webContents.setWindowOpenHandler(()=>({action:'deny'}));
