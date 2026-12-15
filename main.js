@@ -1069,6 +1069,26 @@ function startNativeCodeHost(tabId,entry){
 function evict(){if(live.size<=MAX_LIVE)return;const candidates=Array.from(live.keys()).filter(id=>id!==activeId&&!detached.has(id)&&!store.get(id)?.pinned);
  candidates.sort((a,b)=>(store.get(a)?.last_active||0)-(store.get(b)?.last_active||0));
  while(live.size>MAX_LIVE&&candidates.length)discard(candidates.shift());}
+function duplicateTab(sourceId){
+ const source=store.get(Number(sourceId));
+ if(!source||isCodeTab(source))throw Error('Select a website tab.');
+ const wc=live.get(source.id)?.webContents;
+ let snapshot;
+ if(wc&&!wc.isDestroyed()){
+  const history=wc.navigationHistory;
+  snapshot={entries:history.getAllEntries(),index:history.getActiveIndex()};
+ }else{
+  try{snapshot=JSON.parse(store.getMeta('navigationHistory:'+source.id)||'null');}catch{}
+ }
+ const url=safeUrl(wc&&!wc.isDestroyed()?wc.getURL()||source.url:source.url);
+ if(!snapshot?.entries?.[snapshot.index]||snapshot.entries[snapshot.index].url!==url||!snapshot.entries.every(e=>/^https?:\/\//.test(e.url)))snapshot=null;
+ const id=store.nextId();
+ store.insertAfter({...toModel(source),id,url,pinned:false,lastActive:Date.now(),ordinal:id},source.id);
+ if(snapshot)store.setMeta('navigationHistory:'+id,JSON.stringify(snapshot));
+ if(chromeMode(source.id))store.setMeta('chromeMode:'+id,'true');
+ activate(id);
+ return id;
+}
 function newTab(workspace='web',url=HOME,afterId=null){const id=store.nextId(),t={id,title:'New tab',url:safeUrl(url),workspace:typeof workspace==='string'?workspace:'web',pinned:false,muted:false,lastActive:Date.now(),ordinal:id};if(afterId&&store.get(afterId)?.workspace===t.workspace)store.insertAfter(t,afterId);else store.save(t);activate(id);if(safeUrl(url)===HOME)showNewTabLoader(id);return id;}
 function closeTab(id){id=Number(id);pageStrips?.release(id);favicons.delete(id);const closing=store.get(id);if(!closing)return;
  if(isCodeTab(closing)){
@@ -1802,6 +1822,7 @@ if(hasSingleInstanceLock)app.whenReady().then(()=>{
    store.setMeta('dualExampleSetup','true');emit();return true;
   }
 
+  if(action==='duplicate-tab')return duplicateTab(arg);
   if(action==='copy-tab-link'){
     const tab=store.get(Number(arg));
     if(!tab)throw Error('This tab no longer exists.');
