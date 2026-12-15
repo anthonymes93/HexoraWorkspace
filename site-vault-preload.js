@@ -105,5 +105,5 @@ setInterval(check,1200);
    if(seen.has(key))continue;
    seen.add(key);related.push(src);if(related.length>=100)break;
   }
-  ipcRenderer.send('pinterest:immersive-image',{url,related});
+  ipcRenderer.send('pinterest:immersive-image',{url,related,pin:img.closest('a[href*="/pin/"]')?.href||location.href});
  },true);
