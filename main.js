@@ -431,12 +431,15 @@ function wire(t){
  // Save top-level scroll per tab and URL. Wait for asynchronous page layout on restore.
  const scrollMetaKey='pageScroll:'+t.id;
  let scrollReady=false,scrollBusy=false,lastScroll='',restoreGeneration=0;
+ const cancelScrollRestore=()=>{restoreGeneration++;scrollReady=true;};
+ wc.on('before-mouse-event',(_event,input)=>{if(input.type==='mouseWheel'||input.type==='mouseDown')cancelScrollRestore();});
+ wc.on('before-input-event',(_event,input)=>{if(input.type==='keyDown'&&['ArrowUp','ArrowDown','PageUp','PageDown','Home','End',' '].includes(input.key))cancelScrollRestore();});
  const capturePageScroll=async()=>{
   if(!scrollReady||scrollBusy||wc.isDestroyed()||!/^https?:/.test(wc.getURL()))return;
   scrollBusy=true;
   try{
    const url=wc.getURL();
-   const position=await wc.executeJavaScript('({x:window.scrollX,y:window.scrollY})',true);
+   const position=await wc.executeJavaScript('({x:window.scrollX,y:window.scrollY})');
    if(url!==wc.getURL()||!Number.isFinite(position?.x)||!Number.isFinite(position?.y))return;
    const next=JSON.stringify({url,x:position.x,y:position.y});
    if(next!==lastScroll){store.setMeta(scrollMetaKey,next);lastScroll=next;}
@@ -466,7 +469,7 @@ function wire(t){
     if(generation!==restoreGeneration||wc.isDestroyed()||wc.getURL()!==url)return;
     try{
      const result=await wc.executeJavaScript(
-      '(()=>{const x='+x+',y='+y+';window.scrollTo(x,y);return {x:window.scrollX,y:window.scrollY}})()',true);
+      '(()=>{const x='+x+',y='+y+';window.scrollTo({left:x,top:y,behavior:"instant"});return {x:window.scrollX,y:window.scrollY}})()');
      if(generation!==restoreGeneration)return;
      const reached=Math.abs(result.x-x)<3&&Math.abs(result.y-y)<3;
      if(reached||delay===12000){scrollReady=true;restoreGeneration++;}
