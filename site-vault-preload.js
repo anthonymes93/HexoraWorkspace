@@ -107,3 +107,15 @@ setInterval(check,1200);
   }
   ipcRenderer.send('pinterest:immersive-image',{url,related,pin:img.closest('a[href*="/pin/"]')?.href||location.href});
  },true);
+
+// Explicit modifier gesture for ordinary website photos; leave other links alone.
+window.addEventListener('click',event=>{
+ if(!event.isTrusted||event.button!==0||!event.ctrlKey||event.shiftKey||event.altKey||event.metaKey)return;
+ const img=event.composedPath().find(node=>node instanceof HTMLImageElement);
+ if(!img||img.naturalWidth<200||img.naturalHeight<200)return;
+ const rect=img.getBoundingClientRect();if(rect.width<100||rect.height<100)return;
+ let url;try{url=new URL(img.currentSrc||img.src);}catch{return;}
+ if(url.protocol!=='https:'||url.username||url.password||url.port)return;
+ event.preventDefault();event.stopImmediatePropagation();
+ ipcRenderer.send('pinterest:immersive-image',{url:url.href,ctrl:true});
+},true);
