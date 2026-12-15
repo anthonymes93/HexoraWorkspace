@@ -1290,8 +1290,17 @@ $('tab-menu-detach').onclick=async()=>{
 };
 $('tab-menu-duplicate').onclick=async()=>{
  const tab=contextTab;if(!tab)return;
- hideTabMenu();
- try{await action('duplicate-tab',tab.id);refresh();}
+ hideTabMenu(false);
+ selectedTabIds.clear();tabSelectionAnchor=null;paintSelectedTabs();
+ try{
+  await action('modal',false);
+  const id=await action('duplicate-tab',tab.id);
+  if(!id)throw Error('No duplicated tab was returned.');
+  if(activeWorkspace!==tab.workspace){activeWorkspace=tab.workspace;offset=0;save();}
+  selectedRootTabId=null;selectedStackId=null;stackRowsDismissed=true;openStackPath=[];
+  await action('activate',id);
+  await refresh();
+ }
  catch(error){alert('Could not duplicate tab: '+error.message);}
 };
 $('tab-menu-copy-link').onclick=async()=>{
