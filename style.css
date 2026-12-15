@@ -1310,3 +1310,9 @@ body.hexora-compact-frame #workspace-idle{top:69px}
 .workspace-idle-inner p{opacity:.55;font-size:13px}
 @keyframes hexora-idle-in{from{opacity:0;transform:translateY(8px)}to{opacity:1;transform:translateY(0)}}
 @media(prefers-reduced-motion:reduce){.workspace-idle-inner{animation:none}}
+
+/* Private tabs use text instead of remote favicons (which would enter the normal browser cache). */
+.tab.private-tab { border-bottom: 2px solid #c4a0ff; }
+#tab-menu-private-close { display:none; }
+#tab-context-menu.private-context > :not(.tab-menu-brand):not(#tab-menu-url-form):not(#tab-menu-private-close):not(#tab-menu-close-selected) { display:none !important; }
+#tab-context-menu.private-context > #tab-menu-private-close { display:flex; }

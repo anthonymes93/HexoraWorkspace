@@ -217,6 +217,7 @@ async function showQuickJumpEditor(tab=null){
  const select=$('quick-jump-tab');select.replaceChildren();
  const items=await Promise.all(workspaces.map(async w=>({w,tabs:await window.hexora.page(w.id,0)})));
  for(const {w,tabs} of items)for(const t of tabs.tabs){
+  if(t.private)continue;
   const option=document.createElement('option');option.value=String(t.id);
   option.textContent=w.name+' — '+(t.title||t.url||'Tab');
   select.append(option);
@@ -236,7 +237,7 @@ $('quick-jump-overlay').onclick=e=>{if(e.target===$('quick-jump-overlay'))closeQ
 $('quick-jump-form').onsubmit=async e=>{
  e.preventDefault();const id=Number($('quick-jump-tab').value);
  const tab=await window.hexora.lookupTab(id);
- if(!tab){$('quick-jump-error').textContent='Tab no longer exists.';return;}
+ if(!tab||tab.private){$('quick-jump-error').textContent='Tab no longer exists.';return;}
  if(quickJumps.some(x=>x.id===id)){$('quick-jump-error').textContent='This tab already has a shortcut.';return;}
  quickJumps.push({id,icon:$('quick-jump-icon').value.trim().slice(0,8)||'✦',title:tab.title||'Tab'});
  saveQuickJumps();closeQuickJumpEditor();renderQuickJumps();
@@ -322,11 +323,11 @@ function render(p){
  for(const item of (activeWorkspace==='client-work-area'?[]:p.tabs)){
   const el=document.createElement('button');el.className='chat-row'+(item.active?' active':'');
   const symbol=document.createElement('span');symbol.className='symbol';symbol.textContent=item.nativeCodeProjectMissing?'⚠':item.nativeCode?'⌘':item.suspended?'☾':'▤';
-  const name=document.createElement('span');name.className='label';name.textContent=item.title||'New tab';
+  const name=document.createElement('span');name.className='label';name.textContent=(item.private?'Private · ':'')+(item.title||'New tab');
   const mute=document.createElement('span');mute.className='quick-pin';mute.title=item.muted?'Unmute':'Mute';mute.textContent=item.muted?'◉':'♫';mute.onclick=e=>{e.stopPropagation();action('mute',item.id);};
   const detach=document.createElement('span');detach.className='quick-pin';detach.title='Detach into another window';detach.textContent='↗';detach.onclick=e=>{e.stopPropagation();action('detach',item.id);};
   const pin=document.createElement('span');pin.className='quick-pin';pin.title=item.pinned?'Unpin':'Pin';pin.textContent=item.pinned?'◆':'◇';pin.onclick=e=>{e.stopPropagation();action('pin',item.id);};
-  if(item.nativeCode)el.append(symbol,name,pin,detach);else el.append(symbol,name,mute,pin,detach);el.onclick=()=>action('activate',item.id);el.addEventListener('contextmenu',e=>{e.preventDefault();e.stopPropagation();showTabMenu(e.clientX,e.clientY,item);});enableSidebarDrag(el,item.id,sidebarConversationOrderPrefix+activeWorkspace);conversations.append(el);
+  if(item.private){symbol.textContent='◈';el.append(symbol,name);}else if(item.nativeCode)el.append(symbol,name,pin,detach);else el.append(symbol,name,mute,pin,detach);el.onclick=()=>action('activate',item.id);el.addEventListener('contextmenu',e=>{e.preventDefault();e.stopPropagation();showTabMenu(e.clientX,e.clientY,item);});if(!item.private)enableSidebarDrag(el,item.id,sidebarConversationOrderPrefix+activeWorkspace);conversations.append(el);
  }
  const nav=document.createElement('div');nav.className='page-controls';
  const prev=document.createElement('button');prev.textContent='‹ Previous';prev.disabled=offset===0;prev.onclick=()=>{offset=Math.max(0,offset-50);refresh();};
@@ -570,7 +571,7 @@ function renderNewTabCustomLinks(){
  $('new-tab-custom-empty').hidden=!!links.length;
  for(const item of links){
   const row=document.createElement('div');row.className='new-tab-custom-item';
-  const open=document.createElement('button');open.type='button';open.textContent=item.title;open.title=item.url;open.onclick=()=>launchNewTab(item.url,item.title);
+  const open=document.createElement('button');open.type='button';open.textContent=item.title;open.title=item.url;open.onclick=()=>launchNewTab(item.url,item.title);bindPrivateLaunch(open,item.url);
   const remove=document.createElement('button');remove.type='button';remove.textContent='×';remove.title='Remove shortcut';remove.setAttribute('aria-label','Remove '+item.title);
   remove.onclick=()=>{localStorage.setItem(newTabCustomKey,JSON.stringify(newTabSavedLinks().filter(x=>x.url!==item.url)));renderNewTabCustomLinks();};
   row.append(open,remove);host.append(row);
@@ -646,7 +647,19 @@ window.addEventListener('hexora:frame-new-chatgpt',async()=>{
   });
  }catch(error){console.warn('[Hexora] Frame new ChatGPT tab:',error);}
 });
-for(const el of document.querySelectorAll('[data-new-tab-url]'))el.addEventListener('click',()=>launchNewTab(el.dataset.newTabUrl,el.dataset.newTabTitle));
+function bindPrivateLaunch(button,url){
+ button.addEventListener('contextmenu',async event=>{
+  event.preventDefault();event.stopPropagation();
+  try{const id=await action('private-launch-menu',{url,workspace:activeWorkspace});
+   if(id){offset=0;closeNewTabLauncher();await refresh();}
+  }catch(error){newTabError.textContent='Could not open private tab: '+error.message;}
+ });
+}
+for(const el of document.querySelectorAll('[data-new-tab-url]')){
+ el.addEventListener('click',()=>launchNewTab(el.dataset.newTabUrl,el.dataset.newTabTitle));
+ bindPrivateLaunch(el,el.dataset.newTabUrl);
+}
+bindPrivateLaunch($('new-tab-chatgpt'),'https://chatgpt.com/');
 document.addEventListener('keydown',e=>{if(e.key==='Escape'&&!newTabOverlay.classList.contains('hidden'))closeNewTabLauncher();});
 
 
@@ -796,6 +809,10 @@ function attachFaviconMarquee(img,tab){
  tab.addEventListener('pointerleave',stop);
 }
 function updateTabFavicon(el,tab){
+ if(tab.private){
+  el.querySelector('.tab-favicon')?.remove();
+  return;
+ }
  if(tab.nativeCode){
   el.querySelector('.tab-favicon')?.remove();
   let badge=el.querySelector('.native-code-tab-icon');
@@ -895,7 +912,7 @@ function renderTabRow(host,page,parentId){
    el.classList.toggle('stack-path-active',!!stack&&openStackPath.includes(stackId));
    if(tab){
     const label=el.querySelector('.name');
-    const title=(tab.pinned?'◆ ':'')+(tab.title||'New Tab');
+    const title=(tab.private?'Private · ':tab.pinned?'◆ ':'')+(tab.title||'New Tab');
     if(label&&label.textContent!==title)label.textContent=title;
     updateTabFavicon(el,tab);
     el.removeAttribute('title');
@@ -919,7 +936,8 @@ function renderTabRow(host,page,parentId){
   }else{
    el.dataset.tabId=String(item.id);
    if(parentId!==null)el.dataset.stackId=String(parentId);
-   const name=document.createElement('span');name.className='name';name.textContent=(item.tab.pinned?'◆ ':'')+(item.tab.title||'New Tab');
+   const name=document.createElement('span');name.className='name';name.textContent=(item.tab.private?'Private · ':item.tab.pinned?'◆ ':'')+(item.tab.title||'New Tab');
+   el.classList.toggle('private-tab',!!item.tab.private);
    const close=document.createElement('span');close.className='close';close.textContent='×';
    close.onclick=e=>{e.stopPropagation();action('close',item.id);};
    if(parentId===null){
@@ -932,7 +950,7 @@ function renderTabRow(host,page,parentId){
    el.onclick=e=>{if(selectTabWithModifiers(e,item.id,host))return;selectedRootTabId=null;selectedStackId=parentId;stackRowsDismissed=parentId===null;action('activate',item.id);};
    el.addEventListener('contextmenu',e=>{e.preventDefault();if(!selectedTabIds.has(item.id)){selectedTabIds.clear();selectedTabIds.add(item.id);tabSelectionAnchor=item.id;paintSelectedTabs();}showTabMenu(e.clientX,e.clientY,item.tab);});
   }
-  el.addEventListener('pointerdown',beginTabPointerDrag);
+  if(!item.tab?.private)el.addEventListener('pointerdown',beginTabPointerDrag);
   host.append(el);
  }
  paintSelectedTabs();
@@ -1112,7 +1130,7 @@ function findTabDrop(e,d){
  const row=rows.find(node=>{const r=node.getBoundingClientRect();return e.clientY>=r.top&&e.clientY<=r.bottom;});
  if(!row)return null;
  const parent=row.dataset.stackId?Number(row.dataset.stackId):null;
- const targets=[...row.querySelectorAll('.tab')].filter(el=>el!==d.el);
+ const targets=[...row.querySelectorAll('.tab:not(.private-tab)')].filter(el=>el!==d.el);
  const pointerX=e.clientX;
  // Insertion boundaries use the dragged tab's visual centre, not a narrow
  // cursor-only hit area. Halfway between neighboring tabs means insert there.
@@ -1197,11 +1215,11 @@ window.addEventListener('pointerup',async e=>{
     const row=drop.parent===null?$('tabs'):document.querySelector('.stack-tabs[data-stack-id="'+drop.parent+'"]');
     const key=el=>el.dataset.stackContainerId?'s:'+el.dataset.stackContainerId:'t:'+el.dataset.tabId;
     const id=d.type==='stack'?'s:'+d.id:'t:'+d.id;
-    const order=[...row.children].map(key).filter(x=>x!==id);
+    const order=[...row.children].filter(el=>!el.classList.contains('private-tab')).map(key).filter(x=>x!==id);
     let index=drop.target?order.indexOf(key(drop.target)):-1;
     if(index<0)index=order.length;else if(drop.after)index++;
     order.splice(index,0,id);
-    if(order.join('|')!==[...row.children].map(key).join('|'))
+    if(order.join('|')!==[...row.children].filter(el=>!el.classList.contains('private-tab')).map(key).join('|'))
      await action('reorder-row',{workspace:d.workspace,parentId:drop.parent,items:order});
    }
   }
@@ -1222,7 +1240,7 @@ tabStrip.addEventListener('drop',e=>{
 });
 
 // Right-click any tab to turn it into a website, or open a website in a separate tab.
-function hideTabMenu(restore=true){ $('tab-workspace-submenu').classList.add('hidden');$('tab-menu-move').setAttribute('aria-expanded','false'); const wasOpen=!$('tab-context-menu').classList.contains('hidden');$('tab-context-menu').classList.add('hidden');contextTab=null;if(wasOpen&&restore&&!websiteTarget)action('modal',false); }
+function hideTabMenu(restore=true){ $('tab-workspace-submenu').classList.add('hidden');$('tab-menu-move').setAttribute('aria-expanded','false'); const wasOpen=!$('tab-context-menu').classList.contains('hidden');$('tab-context-menu').classList.add('hidden');if(contextTab?.private)$('tab-menu-url').value='';contextTab=null;if(wasOpen&&restore&&!websiteTarget)action('modal',false); }
 function ensureDualPairMenu(){
  let button=document.getElementById('hexora-dual-pair-menu');
  if(button)return button;
@@ -1247,7 +1265,8 @@ function showTabMenu(x,y,item){
  $('tab-menu-duplicate').classList.toggle('hidden',!!item.nativeCode||multi);
  $('tab-menu-close-selected').classList.toggle('hidden',!multi);
  $('tab-menu-close-selected').textContent='×  Close '+selectedTabIds.size+' selected tabs';
- $('tab-menu-current-title').textContent=item.title||'Untitled tab';
+ $('tab-menu-current-title').textContent=(item.private?'Private · ':'')+(item.title||'Untitled tab');
+ $('tab-menu-url').autocomplete=item.private?'off':'url';
  $('tab-menu-url').value=item.nativeCode?'':item.url||'';
  $('tab-menu-url-error').textContent='';
  action('modal',true);
@@ -1269,10 +1288,11 @@ function showTabMenu(x,y,item){
  $('tab-menu-domain-wide').disabled=!pref.domain;
  $('tab-menu-domain-thin').disabled=!pref.domain;
  renderWorkspaceSubmenu(item);
- const menu=$('tab-context-menu');menu.classList.remove('hidden');
+ const menu=$('tab-context-menu');menu.classList.toggle('private-context',!!item.private);menu.classList.remove('hidden');
  menu.style.left=Math.max(8,Math.min(x,innerWidth-menu.offsetWidth-8))+'px';
  menu.style.top=Math.max(8,Math.min(y,innerHeight-menu.offsetHeight-8))+'px';
 }
+$('tab-menu-private-close').onclick=()=>{const id=contextTab?.id;hideTabMenu();if(id)action('close',id);};
 $('tab-menu-detach').onclick=async()=>{
  if(!contextTab)return;
  const id=contextTab.id;
@@ -1841,7 +1861,7 @@ async function vaultEdit(id=null){
    v('vault-editor-title').textContent='Edit login';v('vault-delete').classList.remove('hidden');
   }catch(err){v('vault-lock-error').textContent=err.message;return;}
  }else{
-  const url=currentPage?.tabs.find(t=>t.id===currentPage?.activeId)?.url||'';
+  const url=currentPage?.active?.private?'':currentPage?.tabs.find(t=>t.id===currentPage?.activeId)?.url||'';
   if(url.startsWith('http')){try{const u=new URL(url);v('vault-site').value=u.origin;v('vault-name').value=u.hostname;}catch{}}
  }
  v('vault-entry-form').classList.remove('hidden');vaultRenderList();v('vault-name').focus();
