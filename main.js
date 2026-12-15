@@ -381,13 +381,26 @@ function wire(t){
  const view=new WebContentsView({webPreferences:{...loginPreferences(t.url),partition:'persist:hexora-chatgpt',preload:path.join(__dirname,'site-vault-preload.js'),sandbox:true,contextIsolation:true,nodeIntegration:false,webSecurity:true,javascript:true}});
  if(isPinterest(t.url))pinterestViews.add(view);
  const wc=view.webContents;
- wc.on('context-menu',(_event,params)=>{
+ wc.on('context-menu',async (_event,params)=>{
   const items=[];
   let link=null;
   try{const url=new URL(params.linkURL);if(['http:','https:'].includes(url.protocol))link=url.href;}catch{}
   if(link){
    items.push({label:'Open link in new tab',click:()=>{const row=store.get(t.id);if(row)newTab(row.workspace,link,row.id);}});
    items.push({label:'Copy link address',click:()=>clipboard.writeText(link)});
+  }
+  let target=link;
+  if(!target){try{const u=new URL(wc.getURL());if(['http:','https:'].includes(u.protocol))target=u.href;}catch{}}
+  if(target&&win&&!win.isDestroyed()){
+   try{
+    const destinations=await win.webContents.executeJavaScript("orderSidebarItems(workspaces,sidebarWorkspaceOrderKey,w=>w.id).filter(w=>w.id!=='client-work-area').concat([...clientWorkspaceNames].map(([id,name])=>({id,name,emoji:'★'}))).map(w=>({id:w.id,name:w.name,emoji:w.emoji}))");
+    const submenu=take=>destinations.filter(w=>typeof w.id==='string'&&w.id.length<=80).map(w=>({label:String(w.emoji||'')+'  '+String(w.name||w.id),click:async()=>{
+     if(!store.get(t.id)||!win||win.isDestroyed())return;
+     const id=newTab(w.id,target,null,take);
+     if(take){await win.webContents.executeJavaScript("activeWorkspace="+JSON.stringify(w.id)+";offset=0;save();refresh();");win.show();win.focus();}
+    }}));
+    if(destinations.length){if(items.length)items.push({type:'separator'});items.push({label:'Send link to workspace',submenu:submenu(false)},{label:'Take me to workspace',submenu:submenu(true)});}
+   }catch(error){console.warn('Workspace context menu unavailable',error.message);}
   }
   const video=require('./pc-tv').safeVideoUrl(params.linkURL||wc.getURL());
   if(video){
@@ -1118,7 +1131,7 @@ function duplicateTab(sourceId){
  activate(id);
  return id;
 }
-function newTab(workspace='web',url=HOME,afterId=null){const id=store.nextId(),t={id,title:'New tab',url:safeUrl(url),workspace:typeof workspace==='string'?workspace:'web',pinned:false,muted:false,lastActive:Date.now(),ordinal:id};if(afterId&&store.get(afterId)?.workspace===t.workspace)store.insertAfter(t,afterId);else store.save(t);activate(id);if(safeUrl(url)===HOME)showNewTabLoader(id);return id;}
+function newTab(workspace='web',url=HOME,afterId=null,foreground=true){const id=store.nextId(),t={id,title:'New tab',url:safeUrl(url),workspace:typeof workspace==='string'?workspace:'web',pinned:false,muted:false,lastActive:Date.now(),ordinal:id};if(afterId&&store.get(afterId)?.workspace===t.workspace)store.insertAfter(t,afterId);else store.save(t);if(foreground){activate(id);if(safeUrl(url)===HOME)showNewTabLoader(id);}else emit();return id;}
 function closeTab(id){id=Number(id);pageStrips?.release(id);favicons.delete(id);const closing=store.get(id);if(!closing)return;
  connectedChats?.release(id);
  if(isCodeTab(closing)){
