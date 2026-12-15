@@ -1069,6 +1069,20 @@ function startNativeCodeHost(tabId,entry){
 function evict(){if(live.size<=MAX_LIVE)return;const candidates=Array.from(live.keys()).filter(id=>id!==activeId&&!detached.has(id)&&!store.get(id)?.pinned);
  candidates.sort((a,b)=>(store.get(a)?.last_active||0)-(store.get(b)?.last_active||0));
  while(live.size>MAX_LIVE&&candidates.length)discard(candidates.shift());}
+function openSecondaryChat(){
+ const source=screen.getDisplayMatching(win.getBounds());
+ const center=d=>({x:d.bounds.x+d.bounds.width/2,y:d.bounds.y+d.bounds.height/2});
+ const origin=center(source);
+ const distance=d=>{const p=center(d);return (p.x-origin.x)**2+(p.y-origin.y)**2;};
+ const target=screen.getAllDisplays().filter(d=>d.id!==source.id).sort((a,b)=>distance(a)-distance(b))[0]||screen.getPrimaryDisplay();
+ const area=target.workArea;
+ const popup=new BrowserWindow({x:area.x,y:area.y,width:area.width,height:area.height,show:false,title:'ChatGPT · Hexora',autoHideMenuBar:true,backgroundColor:'#111215',webPreferences:{partition:'persist:hexora-chatgpt',sandbox:true,contextIsolation:true,nodeIntegration:false,webSecurity:true}});
+ popup.webContents.setWindowOpenHandler(()=>({action:'deny'}));
+ popup.maximize();popup.show();popup.focus();
+ pageStrips?.install(popup,activeId,()=>popup.getTitle());
+ popup.loadURL(HOME).catch(error=>console.warn('New ChatGPT window:',error.message));
+ return true;
+}
 function duplicateTab(sourceId){
  const source=store.get(Number(sourceId));
  if(!source||isCodeTab(source))throw Error('Select a website tab.');
@@ -1822,6 +1836,7 @@ if(hasSingleInstanceLock)app.whenReady().then(()=>{
    store.setMeta('dualExampleSetup','true');emit();return true;
   }
 
+  if(action==='new-chat-window'){if(event.sender!==win.webContents)throw Error('Invalid caller');return openSecondaryChat();}
   if(action==='duplicate-tab')return duplicateTab(arg);
   if(action==='copy-tab-link'){
     const tab=store.get(Number(arg));
