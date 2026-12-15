@@ -1,5 +1,21 @@
 'use strict';
 const {ipcRenderer}=require('electron');
+// Infinite feeds can request a full reload repeatedly during startup. Allow
+// one recovery attempt, but don't let it chain across successive documents.
+if(process.isMainFrame && location.protocol==='https:' && /(^|\.)pinterest\.(com|ca)$/i.test(location.hostname)){
+ const nav=performance.getEntriesByType('navigation')[0];
+ console.info('[Hexora Pinterest] Document loaded:',nav?.type);
+ let lastAction=-Infinity;
+ const action=e=>{if(e.isTrusted)lastAction=performance.now();};
+ for(const type of ['pointerdown','keydown','submit'])window.addEventListener(type,action,true);
+ window.navigation?.addEventListener('navigate',event=>{
+  if(!event.isTrusted||!event.cancelable||event.userInitiated||event.navigationType!=='reload')return;
+  if(nav?.type!=='reload'||performance.now()>30000||performance.now()-lastAction<2000)return;
+  if(event.destination.url!==location.href||/^\/(login|logout|oauth|auth|signup|settings)(\/|$)/i.test(location.pathname))return;
+  event.preventDefault();
+  console.info('[Hexora Pinterest] Stopped repeated automatic reload');
+ });
+}
 let widget=null,menu=null,focused=null,entries=[],lastHost='';
 const valid=()=>location.protocol==='https:'&&!!document.querySelector('input[type="password"]');
 function hide(){if(menu)menu.hidden=true;}
