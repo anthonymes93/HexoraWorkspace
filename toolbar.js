@@ -1252,6 +1252,7 @@ function ensureDualPairMenu(){
 function showTabMenu(x,y,item){
  contextTab=item;
  const multi=selectedTabIds.size>1;
+ $('tab-menu-duplicate').classList.toggle('hidden',!!item.nativeCode||multi);
  $('tab-menu-close-selected').classList.toggle('hidden',!multi);
  $('tab-menu-close-selected').textContent='×  Close '+selectedTabIds.size+' selected tabs';
  $('tab-menu-current-title').textContent=item.title||'Untitled tab';
@@ -1286,6 +1287,12 @@ $('tab-menu-detach').onclick=async()=>{
  hideTabMenu();
  try{await action('detach',id);refresh();}
  catch(error){alert('Could not open a new window: '+error.message);}
+};
+$('tab-menu-duplicate').onclick=async()=>{
+ const tab=contextTab;if(!tab)return;
+ hideTabMenu();
+ try{await action('duplicate-tab',tab.id);refresh();}
+ catch(error){alert('Could not duplicate tab: '+error.message);}
 };
 $('tab-menu-copy-link').onclick=async()=>{
  const tab=contextTab;if(!tab)return;
