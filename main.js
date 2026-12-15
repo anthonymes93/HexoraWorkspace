@@ -1810,6 +1810,26 @@ if(hasSingleInstanceLock)app.whenReady().then(()=>{
  ipcMain.handle('native-code:toggle',async event=>{if(event.sender!==win.webContents)throw Error('Invalid caller');return openCodeTab(store.get(activeId)?.workspace||'web');});
  const openDualMirror=require('./dual-mirror').createDualMirror({getActiveId:()=>activeId,getTab:id=>store.get(id),getView:id=>live.get(id),isCodeTab,getMirrorUrl:id=>store.getMeta('dualPairUrl:'+id),onVisit:url=>{if(url==='https://chatgpt.com/c/6ae96d7a-9d84-83e8-b5df-ae0bfd8b8920'&&!win.webContents.isDestroyed())win.webContents.send('dual:visited-test-url',{message:"You've checked out x"});},getChatgptSource:()=>{for(const view of live.values()){const wc=view.webContents;if(!wc.isDestroyed()&&/^https:\/\/chatgpt\.com(?:\/|$)/.test(wc.getURL()))return wc;}return null;}});
  dualPopupHandler=openDualMirror.handlePopup;
+ let immersiveImageWindow=null;
+ ipcMain.on('pinterest:immersive-image',(event,value)=>{
+  const source=live.get(activeId)?.webContents;
+  if(!source||event.sender!==source||!isPinterest(source.getURL())||typeof value!=='string'||value.length>4096)return;
+  let url;try{url=new URL(value);}catch{return;}
+  if(url.protocol!=='https:'||url.hostname!=='i.pinimg.com'||url.username||url.password||url.port)return;
+  if(immersiveImageWindow&&!immersiveImageWindow.isDestroyed())return;
+  const overlay=new BrowserWindow({...win.getBounds(),parent:win,frame:false,show:false,skipTaskbar:true,resizable:false,backgroundColor:'#000000',webPreferences:{sandbox:true,contextIsolation:true,nodeIntegration:false,webSecurity:true}});
+  immersiveImageWindow=overlay;
+  const close=()=>{if(!overlay.isDestroyed())overlay.close();};
+  overlay.once('closed',()=>{immersiveImageWindow=null;if(!source.isDestroyed()&&live.get(activeId)?.webContents===source)source.focus();});
+  overlay.webContents.setWindowOpenHandler(()=>({action:'deny'}));
+  overlay.webContents.on('will-navigate',e=>e.preventDefault());
+  overlay.webContents.on('before-input-event',(e,input)=>{if(input.type==='keyDown'&&input.key==='Escape'){e.preventDefault();close();}});
+  overlay.webContents.on('console-message',(_e,details)=>{if(details?.message==='hexora-image-dismiss')close();});
+  const escaped=url.href.replace(/&/g,'&amp;').replace(/"/g,'&quot;').replace(/</g,'&lt;').replace(/>/g,'&gt;');
+  const html='<!doctype html><meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="default-src \'none\'; img-src https://i.pinimg.com; style-src \'unsafe-inline\'; script-src \'unsafe-inline\'"><style>html,body{margin:0;width:100%;height:100%;background:#000;overflow:hidden}img{width:100%;height:100%;object-fit:contain;cursor:zoom-out}</style><img alt="Pinterest image" src="'+escaped+'"><script>document.addEventListener("dblclick",()=>console.log("hexora-image-dismiss"));document.querySelector("img").addEventListener("error",()=>console.log("hexora-image-dismiss"));</script>';
+  overlay.once('ready-to-show',()=>{if(!overlay.isDestroyed()){overlay.setBounds(win.getBounds());overlay.show();}});
+  overlay.loadURL('data:text/html;charset=utf-8,'+encodeURIComponent(html)).catch(close);
+ });
  ipcMain.on('pctv:youtube-context',(event,payload)=>{
   // Only regular Hexora website tabs may request this privileged action.
   if(![...live.values()].some(view=>view.webContents===event.sender))return;
