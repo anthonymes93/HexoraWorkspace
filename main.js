@@ -6,6 +6,12 @@ const {screen}=require('electron');
 const {createPageStrips}=require('./minimize-strip');
 const {createConnectedChats}=require('./connected-chat-windows');
 const {TabStore}=require('./tab-store');
+const {createPrivateSession}=require('./private-browsing');
+const privateTabs=new Map(),privateSelected=new Map();
+let nextPrivateId=-1;
+const isPrivate=id=>privateTabs.has(Number(id));
+const getTab=id=>privateTabs.get(Number(id))?.row||store?.get(id);
+const privatePage=workspace=>[...privateTabs.values()].map(t=>t.row).filter(t=>t.workspace===workspace).sort((a,b)=>b.ordinal-a.ordinal);
 const {workspaceLink,tabLink,parseDeepLink}=require('./deep-links');
 const {PasswordVault}=require('./password-vault');
 const fs=require('node:fs');
@@ -38,7 +44,7 @@ let nativeCodeInstaller=null;
 const VSCODE_URL='hexora-native://vscode';
 const isCodeTab=t=>typeof t?.url==='string'&&/^hexora-native:\/\/vscode(?:\/[1-9]\d*)?$/.test(t.url);
 const codeTabUrl=id=>VSCODE_URL+'/'+id;
-const activeCodeEntry=()=>isCodeTab(store?.get(activeId))?nativeCodeHosts.get(activeId):null;
+const activeCodeEntry=()=>isCodeTab(getTab(activeId))?nativeCodeHosts.get(activeId):null;
 function nativeCodeCommand(message,tabId=activeId){
  const entry=nativeCodeHosts.get(tabId),proc=entry?.proc;
  if(!proc||entry.stopped||proc.exitCode!==null||proc.killed||proc.stdin?.destroyed||!proc.stdin?.writable)return false;
@@ -69,7 +75,7 @@ function scheduleNativeCodeLifecycle(reason){
 }
 
 // Focus recovery is event-driven; avoid repeatedly stealing keyboard focus from VS Code.
-function restoreNativeWebView(){if(!clientZoneVisible&&win&&!win.isDestroyed()&&mainViewport&&!isCodeTab(store?.get(activeId))){const view=live.get(activeId);if(view&&!modalVisible){mainViewport.addChildView(view);bounds();}}}
+function restoreNativeWebView(){if(!clientZoneVisible&&win&&!win.isDestroyed()&&mainViewport&&!isCodeTab(getTab(activeId))){const view=live.get(activeId);if(view&&!modalVisible){mainViewport.addChildView(view);bounds();}}}
 function stopNativeCode(tabId){
  const entry=nativeCodeHosts.get(tabId);if(!entry)return;
  // QUIT restores the real VS Code window to the desktop, preserving unsaved files.
@@ -268,12 +274,12 @@ function userWebsiteUrl(value){
 }
 function safeUrl(value){try{const u=new URL(value);return ['https:','http:'].includes(u.protocol)?u.href:HOME;}catch{return HOME;}}
 function tabDomain(row){try{const u=new URL(row.url);return ['https:','http:'].includes(u.protocol)?u.hostname.toLowerCase():null;}catch{return null;}}
-function panelPreference(id){const row=store.get(id);if(!row)return {mode:'wide',source:'default',domain:null,tabOverride:null,domainOverride:null};const domain=tabDomain(row);
+function panelPreference(id){if(isPrivate(id))return {mode:privateTabs.get(id).panelMode||'wide',source:'default',domain:null,tabOverride:null,domainOverride:null};const row=store.get(id);if(!row)return {mode:'wide',source:'default',domain:null,tabOverride:null,domainOverride:null};const domain=tabDomain(row);
  const tab=store.getMeta('panelMode:'+id),domainSetting=domain?store.getMeta('panelDomain:'+domain):null;
  const tabOverride=['wide','thin'].includes(tab)?tab:null,domainOverride=['wide','thin'].includes(domainSetting)?domainSetting:null;
  return {mode:tabOverride||domainOverride||'wide',source:tabOverride?'tab':domainOverride?'domain':'default',domain,tabOverride,domainOverride};}
 function panelMode(id){return panelPreference(id).mode;}
-function chromeMode(id){return store.getMeta('chromeMode:'+id)==='true';}
+function chromeMode(id){if(isPrivate(id))return false;return store.getMeta('chromeMode:'+id)==='true';}
 function chromeUserAgent(wc){const ua=wc.getUserAgent();return ua.replace(/\s+(?:Electron|hexora-workspace)\/[^\s]+/gi,'').replace(/\s{2,}/g,' ').trim();}
 // ChatGPT can restore an unsent composer draft from origin-wide storage.
 // Keep the visible editor associated with this WebContents, not other tabs.
@@ -841,13 +847,20 @@ function setSidebarWidth(collapsed){
  frame();
 }
 
-function pageRow(r){const codeProject=isCodeTab(r)?store.getCodeProject(r.id)?.project_path||null:null;
+function pageRow(r){if(isPrivate(r.id))return {...r,private:true,active:r.id===activeId,loading:!!loading.get(r.id),suspended:false,panelMode:panelMode(r.id),panelPreference:panelPreference(r.id)};const codeProject=isCodeTab(r)?store.getCodeProject(r.id)?.project_path||null:null;
  return{id:r.id,url:r.url,nativeCode:isCodeTab(r),nativeCodeProject:codeProject,nativeCodeProjectMissing:!!codeProject&&!fs.existsSync(codeProject),title:store.getMeta('tabCustomTitle:'+r.id)||r.title,workspace:r.workspace,pinned:!!r.pinned,muted:!!r.muted,lastActive:r.last_active,ordinal:r.ordinal,favicon:(favicons.get(r.id)?.origin===originOf(r.url)?favicons.get(r.id)?.url:null)||store.getMeta('favicon:'+originOf(r.url))||null,faviconFallback:(()=>{try{const u=new URL(r.url);return ['http:','https:'].includes(u.protocol)?u.origin+'/favicon.ico':null;}catch{return null;}})(),active:r.id===activeId,detached:detached.has(r.id),loading:!!loading.get(r.id),suspended:isCodeTab(r)?false:!live.has(r.id),chromeMode:chromeMode(r.id),panelMode:panelMode(r.id),panelPreference:panelPreference(r.id)};}
-function state(workspace='web',offset=0){const active=activeId?store.get(activeId):null;return{activeId,total:store.total(),counts:store.counts(),tabs:store.page(workspace,offset,50).map(pageRow),active:active?.workspace===workspace?active:null,activePanelMode:activeId?panelMode(activeId):'wide',emptyWorkspace:!activeId&&!clientZoneVisible?store.getMeta('emptyWorkspace'):null,stackData:store.stacks(workspace),offset};}
+function state(workspace='web',offset=0){
+ const active=activeId?getTab(activeId):null,temporary=privatePage(workspace);
+ const counts=store.counts();
+ for(const {row} of privateTabs.values()){const count=counts.find(c=>c.workspace===row.workspace);if(count)count.count++;else counts.push({workspace:row.workspace,count:1});}
+ const tabs=temporary.slice(offset,offset+50);
+ if(tabs.length<50)tabs.push(...store.page(workspace,Math.max(0,offset-temporary.length),50-tabs.length));
+ return {activeId,total:store.total()+privateTabs.size,counts,tabs:tabs.map(pageRow),active:active?.workspace===workspace?active:null,activePanelMode:activeId?panelMode(activeId):'wide',emptyWorkspace:!activeId&&!clientZoneVisible?store.getMeta('emptyWorkspace'):null,stackData:store.stacks(workspace),offset};
+}
 function emit(){if(!win||win.isDestroyed())return;connectedChats?.sync();clearTimeout(stateTimer);stateTimer=setTimeout(()=>{if(!win||win.isDestroyed())return;win.webContents.send('tabs:changed');},70);}
 function showEmptyWorkspace(workspace){
  hideClientZone();
- if(isCodeTab(store.get(activeId)))hideNativeCode(activeId);
+ if(isCodeTab(getTab(activeId)))hideNativeCode(activeId);
  if(tabLoadingFor)hideNewTabLoader(tabLoadingFor);
  for(const [id,view] of live)if(!detached.has(id))mainViewport.removeChildView(view);
  activeId=null;
@@ -857,7 +870,7 @@ function showEmptyWorkspace(workspace){
 }
 function showClientZone(){
  if(!win||win.isDestroyed()||!mainViewport)return;
- if(isCodeTab(store.get(activeId)))hideNativeCode(activeId);
+ if(isCodeTab(getTab(activeId)))hideNativeCode(activeId);
  for(const view of live.values())mainViewport.removeChildView(view);
  if(!clientZoneView){
   clientZoneView=new WebContentsView({webPreferences:{nodeIntegration:false,contextIsolation:true,sandbox:true,preload:path.join(__dirname,'client-zone-preload.js')}});
@@ -881,7 +894,7 @@ ipcMain.handle('client-zone:open',(event,id,name)=>{
  if(!/^[a-zA-Z0-9_-]{1,80}$/.test(id))return false;
  const workspace='client:'+id;
  const selected=Number(store.getMeta('workspaceActive:'+workspace));
- const candidate=(selected&&store.get(selected)?.workspace===workspace?selected:null)||store.page(workspace,0,1)[0]?.id;
+ const candidate=privateSelected.get(workspace)||(selected&&store.get(selected)?.workspace===workspace?selected:null)||store.page(workspace,0,1)[0]?.id||privatePage(workspace)[0]?.id;
  if(candidate)activate(candidate);else showEmptyWorkspace(workspace);
  win.webContents.send('client-zone:selected',{id,name:String(name).slice(0,120),workspace});
  return true;
@@ -896,15 +909,15 @@ let usageBeforeTabSwitch=null;
 function activate(id){
  usageBeforeTabSwitch?.();
  hideClientZone();
- const row=store.get(Number(id));if(!row)return false;
+ const row=getTab(Number(id));if(!row)return false;
  if(detached.has(row.id)){const popup=detached.get(row.id);if(!popup.isDestroyed()){if(popup.isMinimized())popup.restore();popup.show();popup.focus();return true;}}
- if(isCodeTab(store.get(activeId))&&activeId!==row.id)hideNativeCode(activeId);
- if(!isCodeTab(row))store.setMeta('nativeCodeLastWebId',String(row.id));
+ if(isCodeTab(getTab(activeId))&&activeId!==row.id)hideNativeCode(activeId);
+ if(!isPrivate(row.id)&&!isCodeTab(row))store.setMeta('nativeCodeLastWebId',String(row.id));
  for(const [otherId,view] of live)if(otherId!==row.id&&!detached.has(otherId))mainViewport.removeChildView(view);
  if(tabLoadingFor&&tabLoadingFor!==row.id)hideNewTabLoader(tabLoadingFor);
- activeId=row.id;connectedChats?.sync();store.setMeta('emptyWorkspace','');store.setMeta('workspaceActive:'+row.workspace,String(row.id));const t=toModel(row);t.lastActive=Date.now();store.save(t);store.setMeta('activeId',String(row.id));
+ activeId=row.id;connectedChats?.sync();const t=toModel(row);t.lastActive=Date.now();if(isPrivate(row.id)){privateSelected.set(row.workspace,row.id);row.last_active=t.lastActive;}else{privateSelected.delete(row.workspace);store.setMeta('emptyWorkspace','');store.setMeta('workspaceActive:'+row.workspace,String(row.id));store.save(t);store.setMeta('activeId',String(row.id));}
  if(isCodeTab(row)){pageStrips?.layout();if(!modalVisible)showNativeCode();else hideNativeCode();evict();emit();return true;}
- let view=live.get(row.id);if(!view){view=wire(t);live.set(row.id,view);}
+ let view=live.get(row.id);if(!view){view=isPrivate(row.id)?wirePrivate(row):wire(t);live.set(row.id,view);}
  if(!modalVisible){
   mainViewport.addChildView(view);
   bounds();
@@ -1088,9 +1101,9 @@ function startNativeCodeHost(tabId,entry){
   failed();
  });
 }
-function evict(){if(live.size<=MAX_LIVE)return;const candidates=Array.from(live.keys()).filter(id=>id!==activeId&&!detached.has(id)&&!store.get(id)?.pinned);
+function evict(){const normalCount=()=>live.size-privateTabs.size;if(normalCount()<=MAX_LIVE)return;const candidates=Array.from(live.keys()).filter(id=>id!==activeId&&!isPrivate(id)&&!detached.has(id)&&!store.get(id)?.pinned);
  candidates.sort((a,b)=>(store.get(a)?.last_active||0)-(store.get(b)?.last_active||0));
- while(live.size>MAX_LIVE&&candidates.length)discard(candidates.shift());}
+ while(normalCount()>MAX_LIVE&&candidates.length)discard(candidates.shift());}
 async function openSecondaryChat(){
  if(secondaryChatPrompt)return false;
  const origin=!clientZoneVisible&&activeId&&store.get(activeId)?activeId:null;
@@ -1139,16 +1152,55 @@ function duplicateTab(sourceId){
  activate(id);
  return id;
 }
+function wirePrivate(row){
+ const context=privateTabs.get(row.id).context;
+ const view=new WebContentsView({webPreferences:{session:context.session,sandbox:true,contextIsolation:true,nodeIntegration:false,webSecurity:true}});
+ const wc=view.webContents;
+ view.setBackgroundColor('#ffffff');
+ context.configure(wc);
+ const update=()=>{if(!isPrivate(row.id)||wc.isDestroyed())return;const url=wc.getURL();if(/^https?:/.test(url))row.url=url;row.title=wc.getTitle()?.slice(0,100)||row.title;emit();};
+ for(const name of ['did-navigate','did-navigate-in-page','page-title-updated'])wc.on(name,update);
+ wc.on('did-start-loading',()=>{if(isPrivate(row.id)){loading.set(row.id,true);emit();}});
+ wc.on('did-stop-loading',()=>{loading.delete(row.id);if(isPrivate(row.id))emit();});
+ wc.on('render-process-gone',()=>{loading.delete(row.id);emit();});
+ wc.on('context-menu',(_event,params)=>{
+  let link;try{link=userWebsiteUrl(params.linkURL);}catch{}
+  const items=[];
+  if(link)items.push({label:'Open link in private tab',click:()=>{if(isPrivate(row.id))try{newPrivateTab(row.workspace,link);}catch{console.warn('[Hexora] Could not open private link');}}});
+  if(params.selectionText)items.push({role:'copy'});
+  if(items.length&&win&&!win.isDestroyed())Menu.buildFromTemplate(items).popup({window:win});
+ });
+ wc.loadURL(row.url).catch(()=>{});
+ return view;
+}
+function newPrivateTab(workspace,url){
+ const validated=userWebsiteUrl(url);
+ const id=nextPrivateId--,context=createPrivateSession(session);
+ const row={id,workspace,url:validated,title:'New private tab',ordinal:Date.now(),last_active:Date.now(),private:true};
+ privateTabs.set(id,{row,context});
+ try{activate(id);}catch(error){privateTabs.delete(id);privateSelected.delete(workspace);discard(id);void context.dispose();throw error;}
+ return id;
+}
+function closePrivateTab(id){
+ const entry=privateTabs.get(id);if(!entry)return;
+ privateTabs.delete(id);
+ if(privateSelected.get(entry.row.workspace)===id)privateSelected.delete(entry.row.workspace);
+ const wc=live.get(id)?.webContents;
+ const closed=wc&&!wc.isDestroyed()?new Promise(resolve=>wc.once('destroyed',resolve)):Promise.resolve();
+ discard(id);void closed.then(()=>entry.context.dispose());
+ if(activeId===id&&!quitting){activeId=null;const other=privatePage(entry.row.workspace)[0]||store.page(entry.row.workspace,0,50).find(t=>!detached.has(t.id));if(other)activate(other.id);else showEmptyWorkspace(entry.row.workspace);}
+ emit();
+}
 function newTab(workspace='web',url=HOME,afterId=null,foreground=true){const id=store.nextId(),t={id,title:'New tab',url:safeUrl(url),workspace:typeof workspace==='string'?workspace:'web',pinned:false,muted:false,lastActive:Date.now(),ordinal:id};if(afterId&&store.get(afterId)?.workspace===t.workspace)store.insertAfter(t,afterId);else store.save(t);if(foreground){activate(id);if(safeUrl(url)===HOME)showNewTabLoader(id);}else emit();return id;}
-function closeTab(id){id=Number(id);pageStrips?.release(id);favicons.delete(id);const closing=store.get(id);if(!closing)return;
+function closeTab(id){id=Number(id);if(isPrivate(id))return closePrivateTab(id);pageStrips?.release(id);favicons.delete(id);const closing=store.get(id);if(!closing)return;
  connectedChats?.release(id);
  if(isCodeTab(closing)){
   stopNativeCode(id);
   try{clearSession(app.getPath('userData'),id);}catch(error){console.warn('Could not clear VS Code session',id,error.message);}
  }
  if(detached.has(id)){const popup=detached.get(id);setDetachedSaved(id,false);detached.delete(id);if(!popup.isDestroyed())popup.close();}
- discard(id);store.db.prepare('DELETE FROM meta WHERE key=?').run('navigationHistory:'+id);store.delete(id);if(activeId===id){activeId=null;const sameWorkspace=store.page(closing.workspace,0,50).find(t=>!detached.has(t.id));if(sameWorkspace)activate(sameWorkspace.id);else showEmptyWorkspace(closing.workspace);}emit();}
-function sweep(){const now=Date.now();for(const id of Array.from(live.keys())){if(id===activeId)continue;const t=store.get(id),v=live.get(id);if(!t){discard(id);continue;}if(detached.has(id)||t.pinned||now-t.last_active<IDLE_MS||v.webContents.isLoading()||v.webContents.isCurrentlyAudible?.())continue;discard(id);}emit();}
+ discard(id);store.db.prepare('DELETE FROM meta WHERE key=?').run('navigationHistory:'+id);store.delete(id);if(activeId===id){activeId=null;const sameWorkspace=privatePage(closing.workspace)[0]||store.page(closing.workspace,0,50).find(t=>!detached.has(t.id));if(sameWorkspace)activate(sameWorkspace.id);else showEmptyWorkspace(closing.workspace);}emit();}
+function sweep(){const now=Date.now();for(const id of Array.from(live.keys())){if(id===activeId||isPrivate(id))continue;const t=store.get(id),v=live.get(id);if(!t){discard(id);continue;}if(detached.has(id)||t.pinned||now-t.last_active<IDLE_MS||v.webContents.isLoading()||v.webContents.isCurrentlyAudible?.())continue;discard(id);}emit();}
 function detachTab(id){
  id=Number(id);const row=store.get(id);
  if(!row||!win||win.isDestroyed())return false;
@@ -1477,7 +1529,7 @@ if(hasSingleInstanceLock)app.whenReady().then(()=>{
  }
  mainViewport=new View();mainViewport.setBackgroundColor('#00000000');win.contentView.addChildView(mainViewport);
  if(process.platform==='win32')pageStrips=createPageStrips(win,mainViewport,
-  ()=>modalVisible||clientZoneVisible?null:activeId,
+  ()=>modalVisible||clientZoneVisible||isPrivate(activeId)?null:activeId,
   id=>live.get(id)?.webContents,
   id=>!!id&&!detached.has(id)&&!!store.get(id));
  let savedChats=[];try{savedChats=JSON.parse(store.getMeta('connectedChats:v1')||'[]');}catch{}
@@ -1647,7 +1699,7 @@ if(hasSingleInstanceLock)app.whenReady().then(()=>{
    privateBytes:Math.max(0,(Number(item.memory?.privateBytes)||0)*1024)
   }));
   const byPid=new Map(processes.map(item=>[item.pid,item]));
-  const tabs=Array.from(live.entries()).map(([id,view])=>{
+  const tabs=Array.from(live.entries()).filter(([id])=>!isPrivate(id)).map(([id,view])=>{
    const row=store.get(id),pid=view.webContents.getOSProcessId();
    return {id,title:row?.title||'Tab',workspace:row?.workspace||'web',
     pid,process:byPid.get(pid)||null,detached:detached.has(id)};
@@ -1657,7 +1709,7 @@ if(hasSingleInstanceLock)app.whenReady().then(()=>{
  });
 
  function verifiedSite(sender){
-  const match=[...live.values()].some(view=>view.webContents===sender);
+  const match=[...live.entries()].some(([id,view])=>!isPrivate(id)&&view.webContents===sender);
   if(!match)throw Error('Autofill is available only in Hexora website tabs.');
   const url=new URL(sender.getURL());
   if(url.protocol!=='https:')throw Error('Autofill requires HTTPS.');
@@ -1689,6 +1741,7 @@ if(hasSingleInstanceLock)app.whenReady().then(()=>{
  ipcMain.handle('vault:delete',(_e,id)=>vault.remove(id));
  ipcMain.handle('vault:autofill',async(_e,id)=>{
   if(vault.status().locked)throw Error('Unlock the vault first.');
+  if(isPrivate(activeId))throw Error('Autofill is disabled in private tabs.');
   const entry=vault.get(id),tab=store.get(activeId),view=live.get(activeId);
   if(!tab||!view||view.webContents.isDestroyed())throw Error('No active website is loaded.');
   const target=new URL(view.webContents.getURL()),saved=new URL(entry.site);
@@ -1827,15 +1880,15 @@ if(hasSingleInstanceLock)app.whenReady().then(()=>{
   nativeCodeCommand('ATTACH',tabId);nativeCodeBounds(tabId);nativeCodeCommand('RECOVER_Z',tabId);
   return {repaired:true};
  });
- ipcMain.handle('native-code:detach',async event=>{if(event.sender!==win.webContents)throw Error('Invalid caller');if(!isCodeTab(store.get(activeId)))return {detached:false};const entry=activeCodeEntry();if(!entry?.ready)return {detached:false};nativeCodeCommand('TRACE BEFORE_DETACH');nativeCodeCommand('DIAG BEFORE_DETACH');return {detached:detachTab(activeId)};});
- ipcMain.handle('native-code:toggle',async event=>{if(event.sender!==win.webContents)throw Error('Invalid caller');return openCodeTab(store.get(activeId)?.workspace||'web');});
- const openDualMirror=require('./dual-mirror').createDualMirror({getActiveId:()=>activeId,getTab:id=>store.get(id),getView:id=>live.get(id),isCodeTab,getMirrorUrl:id=>store.getMeta('dualPairUrl:'+id),onVisit:url=>{if(url==='https://chatgpt.com/c/6ae96d7a-9d84-83e8-b5df-ae0bfd8b8920'&&!win.webContents.isDestroyed())win.webContents.send('dual:visited-test-url',{message:"You've checked out x"});},getChatgptSource:()=>{for(const view of live.values()){const wc=view.webContents;if(!wc.isDestroyed()&&/^https:\/\/chatgpt\.com(?:\/|$)/.test(wc.getURL()))return wc;}return null;}});
+ ipcMain.handle('native-code:detach',async event=>{if(event.sender!==win.webContents)throw Error('Invalid caller');if(!isCodeTab(getTab(activeId)))return {detached:false};const entry=activeCodeEntry();if(!entry?.ready)return {detached:false};nativeCodeCommand('TRACE BEFORE_DETACH');nativeCodeCommand('DIAG BEFORE_DETACH');return {detached:detachTab(activeId)};});
+ ipcMain.handle('native-code:toggle',async event=>{if(event.sender!==win.webContents)throw Error('Invalid caller');return openCodeTab(getTab(activeId)?.workspace||'web');});
+ const openDualMirror=require('./dual-mirror').createDualMirror({getActiveId:()=>isPrivate(activeId)?null:activeId,getTab:id=>store.get(id),getView:id=>live.get(id),isCodeTab,getMirrorUrl:id=>store.getMeta('dualPairUrl:'+id),onVisit:url=>{if(url==='https://chatgpt.com/c/6ae96d7a-9d84-83e8-b5df-ae0bfd8b8920'&&!win.webContents.isDestroyed())win.webContents.send('dual:visited-test-url',{message:"You've checked out x"});},getChatgptSource:()=>{for(const [id,view] of live){if(isPrivate(id))continue;const wc=view.webContents;if(!wc.isDestroyed()&&/^https:\/\/chatgpt\.com(?:\/|$)/.test(wc.getURL()))return wc;}return null;}});
  dualPopupHandler=openDualMirror.handlePopup;
  let immersiveImageWindow=null,immersivePaletteIndex=0;
  const immersivePalettes=[["#080b16","#182747"],["#080808","#383838"],["#102c35","#275e50"],["#180d29","#50316d"],["#655342","#d6c1a1"],["#231014","#713b24"],["#071c29","#15536b"],["#101c16","#36513c"],["#22252c","#626b78"],["#291722","#704654"],["#10152a","#465a91"],["#151c38","#6767b0"],["#201332","#9b6cbd"],["#28152c","#a75c9a"],["#32172d","#b96a83"],["#331b1a","#b86e57"],["#36251b","#c68d52"],["#392e22","#d2b075"],["#3a332a","#e1c9a3"],["#303035","#b9b6c4"],["#14252c","#4b8e9b"],["#102b39","#3889b5"],["#10223d","#426cc1"],["#111a32","#3b4878"],["#18283e","#7b9fbe"],["#172e2c","#59a89a"],["#15352d","#429c75"],["#263722","#849d53"],["#343b22","#b2b968"],["#29352e","#8ba89a"],["#2e2521","#8c7565"],["#31241f","#a46b4b"],["#3b2920","#cb8a66"],["#3b2b30","#c18e99"],["#392b3a","#b29abc"],["#353344","#aaa4d4"],["#263745","#9dbed6"],["#304044","#b2d1d0"],["#3a4337","#c2d2ae"],["#4a4134","#e6d6b6"],["#42383b","#e6c6cc"],["#403c49","#d7c7e8"],["#38414e","#bbcce7"],["#404344","#d9e1e2"],["#4a443a","#f1e4cc"],["#1a1514","#78544b"],["#1c2025","#4f6877"],["#181f1d","#527465"],["#251e2c","#765c8c"],["#251c20","#925064"],["#101c25","#236c87"],["#19152b","#5149a3"],["#291b35","#8846a0"],["#321d25","#a23e65"],["#332319","#b26c30"],["#2e3019","#93913d"],["#182d20","#418650"],["#122f31","#32958f"],["#202a36","#637f9d"],["#25232a","#8c8198"]];
  ipcMain.on('pinterest:immersive-image',(event,value)=>{
   const source=live.get(activeId)?.webContents;
-  if(!source||event.sender!==source||!isPinterest(source.getURL())||!value||typeof value.url!=='string'||value.url.length>4096)return;
+  if(isPrivate(activeId)||!source||event.sender!==source||!isPinterest(source.getURL())||!value||typeof value.url!=='string'||value.url.length>4096)return;
   let url;try{url=new URL(value.url);}catch{return;}
   if(url.protocol!=='https:'||url.hostname!=='i.pinimg.com'||url.username||url.password||url.port)return;
   if(immersiveImageWindow&&!immersiveImageWindow.isDestroyed())return;
@@ -1902,7 +1955,7 @@ if(hasSingleInstanceLock)app.whenReady().then(()=>{
  });
  ipcMain.on('pctv:youtube-context',(event,payload)=>{
   // Only regular Hexora website tabs may request this privileged action.
-  if(![...live.values()].some(view=>view.webContents===event.sender))return;
+  if(![...live.entries()].some(([id,view])=>!isPrivate(id)&&view.webContents===event.sender))return;
   const video=require('./pc-tv').safeVideoUrl(payload?.url);
   if(!video)return;
   Menu.buildFromTemplate([
@@ -1915,7 +1968,20 @@ if(hasSingleInstanceLock)app.whenReady().then(()=>{
  ipcMain.handle('tabs:search',(_e,term)=>store.search(term,50).map(pageRow));
  ipcMain.handle('tabs:lookup',(_e,id)=>{const row=store.get(Number(id));return row?pageRow(row):null;});
  ipcMain.handle('tabs:action',(event,action,arg)=>{
-  const current=store.get(activeId);const wc=live.get(activeId)?.webContents;
+  const current=getTab(activeId);const wc=live.get(activeId)?.webContents;
+  if(action==='private-launch-menu'){
+   if(!win||win.isDestroyed()||event.sender!==win.webContents)throw Error('Invalid caller');
+   const url=userWebsiteUrl(arg?.url),workspace=typeof arg?.workspace==='string'?arg.workspace:'web';
+   return new Promise((resolve,reject)=>{let chosen=false;Menu.buildFromTemplate([{label:'Open in private mode',click:()=>{chosen=true;try{resolve(newPrivateTab(workspace,url));}catch(error){reject(error);}}}]).popup({window:win,callback:()=>{if(!chosen)resolve(null);}});});
+  }
+  // Private tabs never enter persistent tab operations; only local navigation,
+  // close and temporary panel sizing are available.
+  if(action==='open-website'&&!arg?.newTab&&isPrivate(arg?.id)){
+   const entry=privateTabs.get(Number(arg.id));entry.row.url=userWebsiteUrl(arg.url);live.get(entry.row.id)?.webContents.loadURL(entry.row.url).catch(()=>{});activate(entry.row.id);return entry.row.id;
+  }
+  if(action==='panel-mode'&&isPrivate(arg?.id)){privateTabs.get(Number(arg.id)).panelMode=arg.mode==='thin'?'thin':'wide';emit();return true;}
+
+  if(action==='open-external'&&isPrivate(activeId))return false;
   if(action==='notes-studio:open')return openNotes();
   if(action==='time-intelligence:open')return openTimeDashboard();
   if(action==='car-celebration')return showCarCelebration();
@@ -1981,7 +2047,7 @@ if(hasSingleInstanceLock)app.whenReady().then(()=>{
    const workspace=typeof arg==='string'?arg:'web';
    if(workspace==='client-work-area'){showClientZone();return true;}
    const selected=Number(store.getMeta('workspaceActive:'+workspace));
-   const candidate=(selected&&store.get(selected)?.workspace===workspace?selected:null)||store.page(workspace,0,1)[0]?.id;
+   const candidate=privateSelected.get(workspace)||(selected&&store.get(selected)?.workspace===workspace?selected:null)||store.page(workspace,0,1)[0]?.id||privatePage(workspace)[0]?.id;
    if(candidate)activate(candidate);else showEmptyWorkspace(workspace);
    return true;
   }
@@ -2006,6 +2072,7 @@ if(hasSingleInstanceLock)app.whenReady().then(()=>{
    const workspace=arg?.id,destination=arg?.destination||'web';
    if(typeof workspace!=='string'||workspace==='web'||workspace===destination)throw new Error('Cannot delete this workspace.');
    // Preserve all tabs by moving them into the main workspace.
+   for(const row of privatePage(workspace))closePrivateTab(row.id);
    store.moveWorkspace(workspace,destination);
    if(store.get(activeId)?.workspace===destination)store.setMeta('workspaceActive:'+destination,String(activeId));
    emit();return true;
@@ -2064,8 +2131,8 @@ if(hasSingleInstanceLock)app.whenReady().then(()=>{
    emit();return enabled;
   }
   else if(action==='close-many'){
-   const ids=[...new Set(Array.isArray(arg)?arg:[])].filter(id=>Number.isSafeInteger(id)&&id>0).slice(0,100);
-   for(const id of ids)if(store.get(id))closeTab(id);
+   const ids=[...new Set(Array.isArray(arg)?arg:[])].filter(id=>Number.isSafeInteger(id)&&id!==0).slice(0,100);
+   for(const id of ids)if(getTab(id))closeTab(id);
    return ids.length;
   }
   else if(action==='close')closeTab(arg);
@@ -2167,7 +2234,7 @@ if(hasSingleInstanceLock)app.whenReady().then(()=>{
     else {mainViewport.addChildView(clientZoneView);bounds();clientZoneView.webContents.focus();}
     return true;
    }
-   if(isCodeTab(store.get(activeId))){if(modalVisible){hideNativeCode();win.webContents.focus();}else showNativeCode();return true;}
+   if(isCodeTab(getTab(activeId))){if(modalVisible){hideNativeCode();win.webContents.focus();}else showNativeCode();return true;}
    const view=live.get(activeId);
    if(view){
     if(modalVisible){mainViewport.removeChildView(view);win.webContents.focus();}
@@ -2178,7 +2245,7 @@ if(hasSingleInstanceLock)app.whenReady().then(()=>{
    const id=Number(action==='workspace'?arg?.id:arg),raw=store.get(id);
    if(raw){const t=toModel(raw);if(action==='pin')t.pinned=!t.pinned;if(action==='mute'){t.muted=!t.muted;live.get(id)?.webContents.setAudioMuted(t.muted);}if(action==='workspace'&&typeof arg.workspace==='string')t.workspace=arg.workspace;store.save(t);emit();}
   }
-  else if(action==='suspend'){const id=Number(arg);if(id!==activeId&&!store.get(id)?.pinned)discard(id);}
+  else if(action==='suspend'){const id=Number(arg);if(id!==activeId&&!isPrivate(id)&&!store.get(id)?.pinned)discard(id);}
   emit();return true;
  });
  setInterval(sweep,60*1000).unref();
@@ -2205,7 +2272,7 @@ if(hasSingleInstanceLock)app.whenReady().then(()=>{
    if(win&&!win.isDestroyed())win.close();
   });
  });
- win.on('closed',()=>{saveDesktopAlerts();preservingAlertsForQuit=true;if(nativeCodeLifecycleTimer){clearTimeout(nativeCodeLifecycleTimer);nativeCodeLifecycleTimer=null;}quitting=true;if(nativeCodeInstaller&&nativeCodeInstaller.exitCode===null)nativeCodeInstaller.kill();stopAllNativeCode();for(const folder of [...extensionPopups.keys()])closeExtensionPopup(folder);if(sidebarAnimation)clearInterval(sidebarAnimation);for(const popup of detached.values())if(!popup.isDestroyed())popup.close();detached.clear();clearInterval(recoveryTimer);recoveryPassword=null;clearTimeout(stateTimer);win=null;for(const id of Array.from(live.keys()))discard(id);vault?.lock();tabStoreClosing=true;store.close();});
+ win.on('closed',()=>{saveDesktopAlerts();preservingAlertsForQuit=true;if(nativeCodeLifecycleTimer){clearTimeout(nativeCodeLifecycleTimer);nativeCodeLifecycleTimer=null;}quitting=true;if(nativeCodeInstaller&&nativeCodeInstaller.exitCode===null)nativeCodeInstaller.kill();stopAllNativeCode();for(const folder of [...extensionPopups.keys()])closeExtensionPopup(folder);if(sidebarAnimation)clearInterval(sidebarAnimation);for(const popup of detached.values())if(!popup.isDestroyed())popup.close();detached.clear();clearInterval(recoveryTimer);recoveryPassword=null;clearTimeout(stateTimer);win=null;for(const id of [...privateTabs.keys()])closePrivateTab(id);for(const id of Array.from(live.keys()))discard(id);vault?.lock();tabStoreClosing=true;store.close();});
  // Register every IPC handler before the renderer can issue actions.
  win.loadFile('toolbar.html',{query:isDevelopment?{hexoraDev:'1'}:{}}).catch(err=>console.error('[Hexora] Toolbar load failed:',err));
 });

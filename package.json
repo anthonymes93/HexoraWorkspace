@@ -23,7 +23,9 @@
     "test:connected-chats": "node --test scripts/test-connected-chat-windows.cjs",
     "test:connected-chat-dom": "electron scripts/test-connected-chat-dom.cjs",
     "test:taskbar": "node --test scripts/test-taskbar-identity.cjs",
-    "dev:watch": "node scripts/dev-watch.cjs"
+    "dev:watch": "node scripts/dev-watch.cjs",
+    "test:private-session": "electron scripts/test-private-session.cjs",
+    "test:private-browsing": "electron scripts/test-private-browsing.cjs"
   },
   "build": {
     "appId": "app.hexora.workspace",
