@@ -68,3 +68,16 @@ setInterval(check,1200);
   ipcRenderer.send('pctv:youtube-context',{url:parsed.href});
   lastYouTubeContext={target,x,y};
  },true);
+
+ // Only a trusted double-click on a substantial Pinterest pin image opens the viewer.
+ document.addEventListener('dblclick',event=>{
+  if(!event.isTrusted||event.button!==0||!/(^|\.)pinterest\.(com|ca)$/.test(location.hostname))return;
+  const img=event.composedPath().find(node=>node instanceof HTMLImageElement);
+  if(!img||img.naturalWidth<200||img.naturalHeight<200)return;
+  const rect=img.getBoundingClientRect();
+  if(rect.width<180||rect.height<180)return;
+  const url=img.currentSrc||img.src;
+  if(!/^https:\/\/i\.pinimg\.com\//.test(url))return;
+  event.preventDefault();event.stopImmediatePropagation();
+  ipcRenderer.send('pinterest:immersive-image',url);
+ },true);
