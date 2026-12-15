@@ -20,6 +20,8 @@
     "test:code-project-sync": "node --test scripts/test-code-project-sync.cjs",
     "test:project-picker": "node --test scripts/test-project-picker.cjs",
     "test:project-picker-ui": "node --check project-picker.js && node --check toolbar.js && node --check main.js",
+    "test:connected-chats": "node --test scripts/test-connected-chat-windows.cjs",
+    "test:connected-chat-dom": "electron scripts/test-connected-chat-dom.cjs",
     "test:taskbar": "node --test scripts/test-taskbar-identity.cjs",
     "dev:watch": "node scripts/dev-watch.cjs"
   },

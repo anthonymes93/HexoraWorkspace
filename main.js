@@ -4,6 +4,7 @@ const {isPinterest,loginPreferences}=require('./pinterest-login');
 const path=require('node:path');
 const {screen}=require('electron');
 const {createPageStrips}=require('./minimize-strip');
+const {createConnectedChats}=require('./connected-chat-windows');
 const {TabStore}=require('./tab-store');
 const {workspaceLink,tabLink,parseDeepLink}=require('./deep-links');
 const {PasswordVault}=require('./password-vault');
@@ -115,7 +116,7 @@ function setDetachedSaved(id,present){const ids=new Set(savedDetachedIds());if(p
 let dualPopupHandler=null;
 let tabLoadingOverlay=null,tabLoadingFor=null,tabLoadingTimer=null;
 let clientZoneView=null,clientZoneVisible=false,demoAlertView=null;
-let pageStrips=null,mainViewport=null,win,store,activeId=null,sidebarWidth=324,live=new Map(),favicons=new Map(),loading=new Map(),stateTimer=null,modalVisible=false,notificationsOpen=false,quickToastOpen=false,recoveryPassword=null,recoveryDir=null,recoveryTimer=null,recoveryBusy=false,lastBackup=null;
+let connectedChats=null,secondaryChatPrompt=false,pageStrips=null,mainViewport=null,win,store,activeId=null,sidebarWidth=324,live=new Map(),favicons=new Map(),loading=new Map(),stateTimer=null,modalVisible=false,notificationsOpen=false,quickToastOpen=false,recoveryPassword=null,recoveryDir=null,recoveryTimer=null,recoveryBusy=false,lastBackup=null;
 const extensionPartition='persist:hexora-chatgpt';
 let deepLinkReady=false;
 const pendingDeepLinks=[];
@@ -822,7 +823,7 @@ function setSidebarWidth(collapsed){
 function pageRow(r){const codeProject=isCodeTab(r)?store.getCodeProject(r.id)?.project_path||null:null;
  return{id:r.id,url:r.url,nativeCode:isCodeTab(r),nativeCodeProject:codeProject,nativeCodeProjectMissing:!!codeProject&&!fs.existsSync(codeProject),title:store.getMeta('tabCustomTitle:'+r.id)||r.title,workspace:r.workspace,pinned:!!r.pinned,muted:!!r.muted,lastActive:r.last_active,ordinal:r.ordinal,favicon:(favicons.get(r.id)?.origin===originOf(r.url)?favicons.get(r.id)?.url:null)||store.getMeta('favicon:'+originOf(r.url))||null,faviconFallback:(()=>{try{const u=new URL(r.url);return ['http:','https:'].includes(u.protocol)?u.origin+'/favicon.ico':null;}catch{return null;}})(),active:r.id===activeId,detached:detached.has(r.id),loading:!!loading.get(r.id),suspended:isCodeTab(r)?false:!live.has(r.id),chromeMode:chromeMode(r.id),panelMode:panelMode(r.id),panelPreference:panelPreference(r.id)};}
 function state(workspace='web',offset=0){const active=activeId?store.get(activeId):null;return{activeId,total:store.total(),counts:store.counts(),tabs:store.page(workspace,offset,50).map(pageRow),active:active?.workspace===workspace?active:null,activePanelMode:activeId?panelMode(activeId):'wide',emptyWorkspace:!activeId&&!clientZoneVisible?store.getMeta('emptyWorkspace'):null,stackData:store.stacks(workspace),offset};}
-function emit(){if(!win||win.isDestroyed())return;clearTimeout(stateTimer);stateTimer=setTimeout(()=>{if(!win||win.isDestroyed())return;win.webContents.send('tabs:changed');},70);}
+function emit(){if(!win||win.isDestroyed())return;connectedChats?.sync();clearTimeout(stateTimer);stateTimer=setTimeout(()=>{if(!win||win.isDestroyed())return;win.webContents.send('tabs:changed');},70);}
 function showEmptyWorkspace(workspace){
  hideClientZone();
  if(isCodeTab(store.get(activeId)))hideNativeCode(activeId);
@@ -880,7 +881,7 @@ function activate(id){
  if(!isCodeTab(row))store.setMeta('nativeCodeLastWebId',String(row.id));
  for(const [otherId,view] of live)if(otherId!==row.id&&!detached.has(otherId))mainViewport.removeChildView(view);
  if(tabLoadingFor&&tabLoadingFor!==row.id)hideNewTabLoader(tabLoadingFor);
- activeId=row.id;store.setMeta('emptyWorkspace','');store.setMeta('workspaceActive:'+row.workspace,String(row.id));const t=toModel(row);t.lastActive=Date.now();store.save(t);store.setMeta('activeId',String(row.id));
+ activeId=row.id;connectedChats?.sync();store.setMeta('emptyWorkspace','');store.setMeta('workspaceActive:'+row.workspace,String(row.id));const t=toModel(row);t.lastActive=Date.now();store.save(t);store.setMeta('activeId',String(row.id));
  if(isCodeTab(row)){pageStrips?.layout();if(!modalVisible)showNativeCode();else hideNativeCode();evict();emit();return true;}
  let view=live.get(row.id);if(!view){view=wire(t);live.set(row.id,view);}
  if(!modalVisible){
@@ -1069,19 +1070,34 @@ function startNativeCodeHost(tabId,entry){
 function evict(){if(live.size<=MAX_LIVE)return;const candidates=Array.from(live.keys()).filter(id=>id!==activeId&&!detached.has(id)&&!store.get(id)?.pinned);
  candidates.sort((a,b)=>(store.get(a)?.last_active||0)-(store.get(b)?.last_active||0));
  while(live.size>MAX_LIVE&&candidates.length)discard(candidates.shift());}
-function openSecondaryChat(){
+async function openSecondaryChat(){
+ if(secondaryChatPrompt)return false;
+ const origin=!clientZoneVisible&&activeId&&store.get(activeId)?activeId:null;
+ secondaryChatPrompt=true;
+ let choice;
+ try{choice=await dialog.showMessageBox(win,{type:"question",title:"New ChatGPT window",message:origin?"Connect this chat to the current tab?":"Open an independent ChatGPT window?",detail:origin?"Connected chats hide when you switch tabs and return when you come back. Independent chats stay open.":"There is no active tab to connect to.",buttons:origin?["Connect to tab","Independent","Cancel"]:["Independent","Cancel"],defaultId:0,cancelId:origin?2:1,noLink:true});}finally{secondaryChatPrompt=false;}
+ if(!win||win.isDestroyed()||choice.response===(origin?2:1))return false;
+ const tabId=origin&&choice.response===0?origin:null;
+ if(tabId&&!store.get(tabId))throw Error("The originating tab was closed. Try again.");
  const source=screen.getDisplayMatching(win.getBounds());
  const ordered=dockDisplayOrder();
  const index=ordered.findIndex(d=>d.id===source.id);
  const target=ordered.length>1?ordered[(index+1)%ordered.length]:screen.getPrimaryDisplay();
  const area=target.workArea;
- const popup=new BrowserWindow({x:area.x,y:area.y,width:area.width,height:area.height,show:false,title:'ChatGPT · Hexora',autoHideMenuBar:true,backgroundColor:'#111215',webPreferences:{partition:'persist:hexora-chatgpt',sandbox:true,contextIsolation:true,nodeIntegration:false,webSecurity:true}});
- popup.webContents.setWindowOpenHandler(()=>({action:'deny'}));
- popup.maximize();popup.show();popup.focus();
- pageStrips?.install(popup,activeId,()=>popup.getTitle());
- popup.loadURL(HOME).catch(error=>console.warn('New ChatGPT window:',error.message));
+ connectedChats.add({tabId,url:HOME,bounds:area});
  return true;
 }
+function createSecondaryChatWindow(record){
+ const saved=record.bounds;
+ const display=screen.getDisplayMatching(saved),area=display.workArea;
+ const width=Math.min(saved.width,area.width),height=Math.min(saved.height,area.height);
+ const x=Math.max(area.x,Math.min(saved.x,area.x+area.width-width)),y=Math.max(area.y,Math.min(saved.y,area.y+area.height-height));
+ const popup=new BrowserWindow({x,y,width,height,show:false,title:'ChatGPT · Hexora',autoHideMenuBar:true,backgroundColor:'#111215',webPreferences:{partition:'persist:hexora-chatgpt',sandbox:true,contextIsolation:true,nodeIntegration:false,webSecurity:true}});
+ popup.webContents.setWindowOpenHandler(()=>({action:'deny'}));
+ pageStrips?.install(popup,record.tabId??activeId,()=>popup.getTitle());
+ return popup;
+}
+
 function duplicateTab(sourceId){
  const source=store.get(Number(sourceId));
  if(!source||isCodeTab(source))throw Error('Select a website tab.');
@@ -1104,6 +1120,7 @@ function duplicateTab(sourceId){
 }
 function newTab(workspace='web',url=HOME,afterId=null){const id=store.nextId(),t={id,title:'New tab',url:safeUrl(url),workspace:typeof workspace==='string'?workspace:'web',pinned:false,muted:false,lastActive:Date.now(),ordinal:id};if(afterId&&store.get(afterId)?.workspace===t.workspace)store.insertAfter(t,afterId);else store.save(t);activate(id);if(safeUrl(url)===HOME)showNewTabLoader(id);return id;}
 function closeTab(id){id=Number(id);pageStrips?.release(id);favicons.delete(id);const closing=store.get(id);if(!closing)return;
+ connectedChats?.release(id);
  if(isCodeTab(closing)){
   stopNativeCode(id);
   try{clearSession(app.getPath('userData'),id);}catch(error){console.warn('Could not clear VS Code session',id,error.message);}
@@ -1442,6 +1459,11 @@ if(hasSingleInstanceLock)app.whenReady().then(()=>{
   ()=>modalVisible||clientZoneVisible?null:activeId,
   id=>live.get(id)?.webContents,
   id=>!!id&&!detached.has(id)&&!!store.get(id));
+ connectedChats=createConnectedChats({createWindow:createSecondaryChatWindow,activeTab:()=>clientZoneVisible?null:activeId,tabExists:id=>!!store.get(id),mainVisible:()=>!!win&&!win.isDestroyed()&&win.isVisible()&&!win.isMinimized(),memory:()=>({free:os.freemem(),total:os.totalmem()})});
+ for(const e of ['minimize','restore','hide','show'])win.on(e,()=>connectedChats?.sync());
+ const connectedChatTimer=setInterval(()=>connectedChats.sweep().catch(error=>console.warn('[Connected ChatGPT]',error.message)),30_000);
+ connectedChatTimer.unref();
+ win.once('closed',()=>{clearInterval(connectedChatTimer);connectedChats.stop();});
  require('./dev-companion-state').manageWindow('main',win);
  require('./email-app').register(win);
  require('./pc-tv').register(win);
@@ -1590,7 +1612,12 @@ if(hasSingleInstanceLock)app.whenReady().then(()=>{
   closeExtensionPopup(folder);const loaded=extensionLoaded.get(folder);if(loaded)extensionSession.extensions.removeExtension(loaded.id);
   extensionLoaded.delete(folder);extensionRecords.splice(index,1);persistExtensions();return extensionList();
  });
- ipcMain.handle('statistics:snapshot',()=>{
+ ipcMain.handle('statistics:chat-pin',(event,{id,keepLoaded}={})=>{
+  if(event.sender!==win.webContents)throw Error('Invalid caller');
+  return connectedChats.pin(Number(id),keepLoaded);
+ });
+ ipcMain.handle('statistics:snapshot',event=>{
+  if(event.sender!==win.webContents)throw Error('Invalid caller');
   const processes=app.getAppMetrics().map(item=>({
    pid:item.pid,type:item.type,cpu:Number(item.cpu?.percentCPUUsage)||0,
    memoryBytes:Math.max(0,(Number(item.memory?.workingSetSize)||0)*1024),
@@ -1603,7 +1630,7 @@ if(hasSingleInstanceLock)app.whenReady().then(()=>{
     pid,process:byPid.get(pid)||null,detached:detached.has(id)};
   });
   return {time:Date.now(),system:{totalMemory:os.totalmem(),freeMemory:os.freemem(),logicalCores:os.cpus().length},
-   processes,tabs,liveTabs:live.size,savedTabs:store.total()};
+   processes,tabs,chatWindows:connectedChats.snapshot().map(r=>({...r,tabTitle:r.tabId?store.get(r.tabId)?.title:null})),liveTabs:live.size,savedTabs:store.total()};
  });
 
  function verifiedSite(sender){

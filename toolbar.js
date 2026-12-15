@@ -1603,6 +1603,27 @@ async function statisticsRefresh(){
   const tbody=$('statistics-rows');tbody.replaceChildren();
   const tabsByPid=new Map();
   for(const tab of data.tabs){if(!tabsByPid.has(tab.pid))tabsByPid.set(tab.pid,[]);tabsByPid.get(tab.pid).push(tab);}
+  for(const chat of data.chatWindows||[]){
+   if(chat.pid){if(!tabsByPid.has(chat.pid))tabsByPid.set(chat.pid,[]);tabsByPid.get(chat.pid).push({title:'ChatGPT: '+chat.title});}
+  }
+  const chats=$('statistics-chats');
+  // Do not rebuild focused checkboxes during periodic refresh.
+  const chatKey=JSON.stringify(data.chatWindows||[]);
+  if(chats.dataset.key!==chatKey){
+   chats.dataset.key=chatKey;chats.replaceChildren();
+   for(const chat of data.chatWindows||[]){
+    const tr=document.createElement('tr'),title=document.createElement('td'),status=document.createElement('td'),keep=document.createElement('td');
+    title.textContent=chat.title+' · '+(chat.tabId!==null?(chat.tabTitle||'Tab '+chat.tabId):'Independent');
+    status.textContent=({visible:'Visible',warm:'Warm · hidden',cold:'Cold · unloaded',minimized:'Minimized'})[chat.state]||chat.state;
+    if(chat.tabId!==null){
+     const toggle=document.createElement('input');toggle.type='checkbox';toggle.checked=chat.keepLoaded;toggle.setAttribute('aria-label','Always keep '+chat.title+' loaded');
+     toggle.onchange=async()=>{toggle.disabled=true;try{await window.hexora.chatWindowPin(chat.id,toggle.checked);chats.dataset.key='';}catch(err){$('statistics-message').textContent=err.message;toggle.checked=!toggle.checked;}finally{toggle.disabled=false;statisticsRefresh();}};
+     keep.append(toggle);
+    }else keep.textContent='—';
+    tr.append(title,status,keep);chats.append(tr);
+   }
+   if(!chats.children.length){const tr=document.createElement('tr'),td=document.createElement('td');td.colSpan=3;td.textContent='No ChatGPT windows open';tr.append(td);chats.append(tr);}
+  }
   const sorted=[...data.processes].sort((a,b)=>b.memoryBytes-a.memoryBytes);
   for(const process of sorted){
    const tr=document.createElement('tr'),names=tabsByPid.get(process.pid)||[];
