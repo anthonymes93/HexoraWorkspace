@@ -1459,10 +1459,12 @@ if(hasSingleInstanceLock)app.whenReady().then(()=>{
   ()=>modalVisible||clientZoneVisible?null:activeId,
   id=>live.get(id)?.webContents,
   id=>!!id&&!detached.has(id)&&!!store.get(id));
- connectedChats=createConnectedChats({createWindow:createSecondaryChatWindow,activeTab:()=>clientZoneVisible?null:activeId,tabExists:id=>!!store.get(id),mainVisible:()=>!!win&&!win.isDestroyed()&&win.isVisible()&&!win.isMinimized(),memory:()=>({free:os.freemem(),total:os.totalmem()})});
+ let savedChats=[];try{savedChats=JSON.parse(store.getMeta('connectedChats:v1')||'[]');}catch{}
+ connectedChats=createConnectedChats({saved:savedChats,persist:rows=>store.setMeta('connectedChats:v1',JSON.stringify(rows)),createWindow:createSecondaryChatWindow,activeTab:()=>clientZoneVisible?null:activeId,tabExists:id=>!!store.get(id),mainVisible:()=>!!win&&!win.isDestroyed()&&win.isVisible()&&!win.isMinimized(),memory:()=>({free:os.freemem(),total:os.totalmem()})});
  for(const e of ['minimize','restore','hide','show'])win.on(e,()=>connectedChats?.sync());
  const connectedChatTimer=setInterval(()=>connectedChats.sweep().catch(error=>console.warn('[Connected ChatGPT]',error.message)),30_000);
  connectedChatTimer.unref();
+ win.on('close',()=>connectedChats.save());
  win.once('closed',()=>{clearInterval(connectedChatTimer);connectedChats.stop();});
  require('./dev-companion-state').manageWindow('main',win);
  require('./email-app').register(win);

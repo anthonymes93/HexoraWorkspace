@@ -38,10 +38,32 @@ function restoreScroll(top){
  if(!scroll)return false;
  scroll.scrollTop=top;return true;
 }
-function createConnectedChats({createWindow,activeTab,tabExists,mainVisible,memory,now=Date.now,inspect}){
+function createConnectedChats({createWindow,activeTab,tabExists,mainVisible,memory,now=Date.now,inspect,saved=[],persist=()=>{}}){
  const records=new Map();
  let nextId=1,stopped=false,sweeping=false;
  const probe=inspect||((wc)=>wc.executeJavaScriptInIsolatedWorld(1001,[{code:'('+inspectConversation.toString()+')()'}]));
+ function save(){
+  if(stopped)return;
+  const data=[];
+  for(const r of records.values()){
+   if(r.tabId===null)continue;
+   const w=r.window;
+   if(w&&!w.isDestroyed()){
+    const url=w.webContents.getURL();
+    if(conversationUrl(url)||url==='https://chatgpt.com/')r.url=url;
+    r.bounds=w.getNormalBounds();r.maximized=r.maximizeOnShow||w.isMaximized();r.title=w.getTitle()||r.title;
+   }
+   data.push({id:r.id,tabId:r.tabId,url:r.url,bounds:r.bounds,maximized:r.maximized,title:r.title,keepLoaded:r.keepLoaded,scroll:r.scroll});
+  }
+  persist(data);
+ }
+ for(const item of Array.isArray(saved)?saved:[]){
+  if(!item||!Number.isSafeInteger(item.id)||item.id<1||!Number.isSafeInteger(item.tabId)||!tabExists(item.tabId)||records.has(item.id))continue;
+  if(!conversationUrl(item.url)&&item.url!=='https://chatgpt.com/')continue;
+  if(!item.bounds||!['x','y','width','height'].every(k=>Number.isFinite(item.bounds[k]))||item.bounds.width<100||item.bounds.height<100)continue;
+  records.set(item.id,{...item,window:null,state:'cold',userMinimized:false,pendingRelease:false,version:0,safeSince:null,hiddenSince:null,keepLoaded:item.keepLoaded===true});
+  nextId=Math.max(nextId,item.id+1);
+ }
  function eligible(r){return !stopped&&mainVisible()&&(r.tabId===null?r.pendingRelease:r.tabId===activeTab());}
  function reset(r){r.version++;r.safeSince=null;}
  function open(r,visible,focus=false){
@@ -53,8 +75,10 @@ function createConnectedChats({createWindow,activeTab,tabExists,mainVisible,memo
   w.on('restore',restored);
   // Page-strip restoration emits show after hiding the native minimized window.
   w.on('show',()=>{if(r.userMinimized)restored();});
-  w.on('closed',()=>{if(r.window===w){r.window=null;records.delete(r.id);}});
+  w.on('closed',()=>{if(r.window===w){r.window=null;records.delete(r.id);save();}});
   for(const e of ['did-start-navigation','did-navigate','did-navigate-in-page','did-start-loading','render-process-gone','before-input-event'])wc.on(e,()=>reset(r));
+  for(const e of ['did-navigate','did-navigate-in-page','page-title-updated'])wc.on(e,save);
+  for(const e of ['move','resize','maximize','unmaximize'])w.on(e,save);
   r.maximizeOnShow=!visible&&r.maximized;
   if(visible&&r.maximized)w.maximize();
   if(visible){w.setSkipTaskbar(r.tabId!==null);focus?(w.show(),w.focus()):w.showInactive();}
@@ -95,13 +119,13 @@ function createConnectedChats({createWindow,activeTab,tabExists,mainVisible,memo
   const r={id:nextId++,tabId,url,bounds,maximized,scroll:null,title:'ChatGPT',window:null,state:'cold',keepLoaded:false,userMinimized:false,pendingRelease:false,version:0,safeSince:null,hiddenSince:null};
   records.set(r.id,r);
   try{const visible=tabId===null||eligible(r);open(r,visible,visible);}catch(error){records.delete(r.id);throw error;}
-  return r.id;
+  save();return r.id;
  }
  function pin(id,value){
   const r=records.get(id);if(!r||r.tabId===null)return false;
-  r.keepLoaded=value===true;reset(r);syncRecord(r);return true;
+  r.keepLoaded=value===true;reset(r);syncRecord(r);save();return true;
  }
- function release(tabId){for(const r of records.values())if(r.tabId===tabId){r.tabId=null;r.pendingRelease=true;reset(r);syncRecord(r);}}
+ function release(tabId){for(const r of records.values())if(r.tabId===tabId){r.tabId=null;r.pendingRelease=true;reset(r);syncRecord(r);}save();}
  function snapshot(){
   return [...records.values()].map(r=>{
    const w=r.window;
@@ -128,14 +152,14 @@ function createConnectedChats({createWindow,activeTab,tabExists,mainVisible,memo
     if(r.safeSince===null){r.safeSince=now();continue;}
     if(now()-r.safeSince<PROBE_INTERVAL)continue;
     r.url=url;r.title=w.getTitle()||r.title;r.bounds=w.getNormalBounds();r.maximized=r.maximizeOnShow||w.isMaximized();r.scroll=Number.isFinite(result.scroll)?result.scroll:null;
-    r.window=null;r.state='cold';reset(r);w.destroy();
+    r.window=null;r.state='cold';reset(r);w.destroy();save();
    }
   }finally{sweeping=false;}
  }
  function stop(){
-  stopped=true;
+  save();stopped=true;
   for(const r of records.values())if(r.tabId!==null||r.pendingRelease){const w=r.window;r.window=null;if(w&&!w.isDestroyed())w.close();records.delete(r.id);}
  }
- return {add,sync,pin,release,snapshot,sweep,stop};
+ return {add,sync,pin,release,snapshot,sweep,stop,save};
 }
 module.exports={createConnectedChats,conversationUrl,inspectConversation,WARM_LIMIT,IDLE_GRACE,PROBE_INTERVAL};
